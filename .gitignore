@@ -10,3 +10,5 @@ venv/
 .pytest_cache/
 *.sock
 config.toml
+node_modules/
+.wrangler/
