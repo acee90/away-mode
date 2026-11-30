@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 
 from away_mode.config import DisplayConfig
@@ -73,26 +74,161 @@ def parse_gdctl_show(output: str) -> list[MonitorInfo]:
     return monitors
 
 
+class MutterVirtualMonitor:
+    """Creates an on-demand virtual monitor in GNOME Wayland via Mutter ScreenCast."""
+
+    def __init__(self) -> None:
+        self._bus = None
+        self._session_path: str | None = None
+        self._gst_proc: subprocess.Popen | None = None
+        self.connector: str = ""
+        self.mode: str = ""
+
+    def start(self, timeout: float = 4.0) -> tuple[str, str]:
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.gnome.Mutter.ScreenCast",
+            "/org/gnome/Mutter/ScreenCast",
+            "org.gnome.Mutter.ScreenCast",
+            "CreateSession",
+            GLib.Variant("(a{sv})", ({},)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+        sess_path = res.unpack()[0]
+        sres = bus.call_sync(
+            "org.gnome.Mutter.ScreenCast",
+            sess_path,
+            "org.gnome.Mutter.ScreenCast.Session",
+            "RecordVirtual",
+            GLib.Variant("(a{sv})", ({"cursor-mode": GLib.Variant("u", 1), "is-platform": GLib.Variant("b", True)},)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+        stream_path = sres.unpack()[0]
+
+        node_holder: list[int] = []
+        loop = GLib.MainLoop()
+
+        def on_sig(_conn, _sender, _path, _iface, _sig, params) -> None:
+            node_holder.append(params.unpack()[0])
+            loop.quit()
+
+        sub_id = bus.signal_subscribe(
+            "org.gnome.Mutter.ScreenCast",
+            "org.gnome.Mutter.ScreenCast.Stream",
+            "PipeWireStreamAdded",
+            stream_path,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            on_sig,
+        )
+        try:
+            bus.call_sync(
+                "org.gnome.Mutter.ScreenCast",
+                sess_path,
+                "org.gnome.Mutter.ScreenCast.Session",
+                "Start",
+                None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                5000,
+                None,
+            )
+            GLib.timeout_add(int(timeout * 1000), loop.quit)
+            loop.run()
+        finally:
+            bus.signal_unsubscribe(sub_id)
+
+        if not node_holder:
+            raise DisplayError("Mutter ScreenCast did not emit PipeWireStreamAdded")
+
+        self._bus = bus
+        self._session_path = sess_path
+        self._gst_proc = subprocess.Popen(
+            [
+                "gst-launch-1.0",
+                "pipewiresrc",
+                f"path={node_holder[0]}",
+                "!",
+                "videoconvert",
+                "!",
+                "fakesink",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            out = _run_cmd(["gdctl", "show"])
+            for mon in parse_gdctl_show(out):
+                if mon.connector.startswith("Meta-"):
+                    self.connector = mon.connector
+                    self.mode = mon.current_mode
+                    logger.info("Created dynamic Mutter virtual monitor: %s (%s)", self.connector, self.mode)
+                    return self.connector, self.mode
+            time.sleep(0.25)
+
+        self.stop()
+        raise DisplayError("Timed out waiting for Mutter Meta-* virtual monitor to appear")
+
+    def stop(self) -> None:
+        if self._gst_proc is not None:
+            try:
+                self._gst_proc.terminate()
+                self._gst_proc.wait(timeout=2)
+            except Exception:
+                self._gst_proc.kill()
+            finally:
+                self._gst_proc = None
+        if self._bus is not None and self._session_path is not None:
+            try:
+                self._bus.call_sync(
+                    "org.gnome.Mutter.ScreenCast",
+                    self._session_path,
+                    "org.gnome.Mutter.ScreenCast.Session",
+                    "Stop",
+                    None,
+                    None,
+                    0,
+                    2000,
+                    None,
+                )
+            except Exception:
+                pass
+            self._session_path = None
+            self._bus = None
+
+
 class GnomeWaylandBackend:
-    """Display controller using GNOME `gdctl`."""
+    """Display controller using GNOME `gdctl` (with automatic Mutter virtual monitor fallback)."""
 
     def __init__(self, cfg: DisplayConfig) -> None:
         self._cfg = cfg
         self._saved_physical_connector = cfg.physical_connector
         self._saved_physical_mode = cfg.physical_mode
+        self._mutter_virtual: MutterVirtualMonitor | None = None
 
-    def _detect_monitors(self) -> tuple[str, str, str, str]:
+    def _detect_monitors(self, create_virtual_if_missing: bool = False) -> tuple[str, str, str, str]:
         """Return (physical_connector, physical_mode, virtual_connector, virtual_mode)."""
         phys = self._saved_physical_connector
         phys_mode = self._saved_physical_mode
         virt = self._cfg.virtual_connector
         virt_mode = self._cfg.virtual_mode
 
+        out = _run_cmd(["gdctl", "show"])
+        parsed = parse_gdctl_show(out)
+
         if not phys or not phys_mode:
-            out = _run_cmd(["gdctl", "show"])
-            parsed = parse_gdctl_show(out)
             for m in parsed:
-                if not m.is_virtual and m.connector != virt:
+                if not m.is_virtual and not m.connector.startswith("Meta-") and m.connector != virt:
                     if not phys:
                         phys = m.connector
                     if not phys_mode and m.current_mode:
@@ -105,6 +241,20 @@ class GnomeWaylandBackend:
 
         if not phys:
             raise DisplayError("Could not detect physical monitor connector; set display.physical_connector in config.")
+
+        # Check if configured virtual connector exists; if not, create Mutter virtual monitor on demand
+        existing_conns = {m.connector for m in parsed}
+        if virt not in existing_conns:
+            meta = next((m for m in parsed if m.connector.startswith("Meta-")), None)
+            if meta is not None:
+                virt = meta.connector
+                virt_mode = meta.current_mode or virt_mode
+            elif create_virtual_if_missing:
+                if self._mutter_virtual is None:
+                    self._mutter_virtual = MutterVirtualMonitor()
+                virt, detected_mode = self._mutter_virtual.start()
+                virt_mode = detected_mode or virt_mode
+
         return phys, phys_mode, virt, virt_mode
 
     def _build_monitor_args(self, connector: str, mode: str, primary: bool, right_of: str | None = None) -> list[str]:
@@ -119,7 +269,7 @@ class GnomeWaylandBackend:
         return args
 
     def enter_remote(self) -> None:
-        phys, phys_mode, virt, virt_mode = self._detect_monitors()
+        phys, phys_mode, virt, virt_mode = self._detect_monitors(create_virtual_if_missing=True)
         # Step 1: Activate virtual display as primary alongside physical monitor (prevents session drop)
         cmd_step1 = ["gdctl", "set"]
         cmd_step1.extend(self._build_monitor_args(virt, virt_mode, primary=True))
@@ -158,6 +308,9 @@ class GnomeWaylandBackend:
         cmd_step2 = ["gdctl", "set"]
         cmd_step2.extend(self._build_monitor_args(phys, phys_mode, primary=True))
         _run_cmd(cmd_step2)
+        if self._mutter_virtual is not None:
+            self._mutter_virtual.stop()
+            self._mutter_virtual = None
         logger.info("Switched to NORMAL display: primary=%s, virtual=%s OFF", phys, virt)
 
 
