@@ -3,7 +3,6 @@ set -euo pipefail
 
 REPO_URL="${AWAY_MODE_REPO_URL:-https://github.com/acee90/away-mode.git}"
 INSTALL_BASE="${HOME}/.local/share/away-mode"
-VENV_DIR="${INSTALL_BASE}/venv"
 BIN_DIR="${HOME}/.local/bin"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
 APP_DIR="${HOME}/.local/share/applications"
@@ -37,14 +36,39 @@ else
   fi
 fi
 
-echo "[2/6] Installing away-mode into ${VENV_DIR}..."
-python3 -m venv --system-site-packages "${VENV_DIR}"
-"${VENV_DIR}/bin/pip" install --quiet --upgrade pip
-"${VENV_DIR}/bin/pip" install --quiet -e "${REPO_DIR}"
-
+echo "[2/6] Installing away-mode launchers into ${BIN_DIR}..."
 mkdir -p "${BIN_DIR}"
-ln -sf "${VENV_DIR}/bin/away-mode" "${BIN_DIR}/away-mode"
-ln -sf "${VENV_DIR}/bin/away-mode-mcp" "${BIN_DIR}/away-mode-mcp"
+
+# Prefer uv/pip if evdev is not in system python3, otherwise zero-venv direct wrapper
+PYTHON_BIN="python3"
+if ! python3 -c "import evdev" >/dev/null 2>&1; then
+  if command -v uv >/dev/null 2>&1; then
+    VENV_DIR="${INSTALL_BASE}/venv"
+    uv venv --system-site-packages "${VENV_DIR}" >/dev/null
+    uv pip install --python "${VENV_DIR}/bin/python" -e "${REPO_DIR}" >/dev/null
+    PYTHON_BIN="${VENV_DIR}/bin/python"
+  elif python3 -m pip --version >/dev/null 2>&1; then
+    python3 -m pip install --user --break-system-packages -e "${REPO_DIR}" >/dev/null 2>&1 \
+      || python3 -m pip install --user -e "${REPO_DIR}" >/dev/null
+  else
+    echo "NOTE: 'python3-evdev' is not installed; physical mouse/keyboard failsafe needs it."
+    echo "      Install with: sudo apt-get install -y python3-evdev"
+  fi
+fi
+
+cat > "${BIN_DIR}/away-mode" <<EOF
+#!/usr/bin/env bash
+export PYTHONPATH="${REPO_DIR}/src\${PYTHONPATH:+:\$PYTHONPATH}"
+exec "${PYTHON_BIN}" -m away_mode.cli "\$@"
+EOF
+chmod +x "${BIN_DIR}/away-mode"
+
+cat > "${BIN_DIR}/away-mode-mcp" <<EOF
+#!/usr/bin/env bash
+export PYTHONPATH="${REPO_DIR}/src\${PYTHONPATH:+:\$PYTHONPATH}"
+exec "${PYTHON_BIN}" -m away_mode.mcp_server "\$@"
+EOF
+chmod +x "${BIN_DIR}/away-mode-mcp"
 
 echo "[3/6] Initializing configuration..."
 "${BIN_DIR}/away-mode" init-config
