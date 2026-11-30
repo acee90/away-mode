@@ -67,12 +67,18 @@ class TrayConfig:
 
 
 @dataclass
+class RelayConfig:
+    url: str = ""
+
+
+@dataclass
 class Config:
     display: DisplayConfig = field(default_factory=DisplayConfig)
     power: PowerConfig = field(default_factory=PowerConfig)
     failsafe: FailsafeConfig = field(default_factory=FailsafeConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
     tray: TrayConfig = field(default_factory=TrayConfig)
+    relay: RelayConfig = field(default_factory=RelayConfig)
 
 
 def _merge_dataclass(cls, data: dict):
@@ -96,6 +102,7 @@ def load_config(path: str | Path | None = None) -> Config:
         failsafe=_merge_dataclass(FailsafeConfig, raw.get("failsafe", {})),
         server=_merge_dataclass(ServerConfig, raw.get("server", {})),
         tray=_merge_dataclass(TrayConfig, raw.get("tray", {})),
+        relay=_merge_dataclass(RelayConfig, raw.get("relay", {})),
     )
 
 
@@ -139,7 +146,9 @@ def save_config(cfg: Config, path: str | Path | None = None) -> Path:
         f"{cidrs_lines}\n"
         "]\n\n"
         "[tray]\n"
-        f"enabled = {_toml_bool(cfg.tray.enabled)}\n"
+        f"enabled = {_toml_bool(cfg.tray.enabled)}\n\n"
+        "[relay]\n"
+        f"url = {_toml_str(cfg.relay.url)}\n"
     )
     cfg_path.write_text(content, encoding="utf-8")
     cfg_path.chmod(0o600)

@@ -51,3 +51,8 @@ allowed_cidrs = [
 [tray]
 # Show status icon and On/Off toggle in Ubuntu top status bar
 enabled = true
+
+[relay]
+# Optional Cloudflare Workers Relay URL for zero-config outbound pairing & control
+# Example: "https://away-mode-relay.<your-subdomain>.workers.dev"
+url = ""

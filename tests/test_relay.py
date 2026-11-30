@@ -1,0 +1,69 @@
+import io
+import json
+import socket
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from away_mode.display import MockDisplayBackend
+from away_mode.power import MockPowerManager
+from away_mode.relay import (
+    DeviceIdentity,
+    RelayAgent,
+    _build_ws_frame,
+    _read_ws_frame,
+    load_or_create_identity,
+    request_pairing_code,
+)
+from away_mode.state import Mode, StateManager
+
+
+class TestRelayClient(unittest.TestCase):
+    def test_identity_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "device.json"
+            ident1 = load_or_create_identity(path)
+            ident2 = load_or_create_identity(path)
+            self.assertEqual(ident1, ident2)
+            self.assertTrue(len(ident1.device_id) >= 16)
+            self.assertTrue(len(ident1.device_secret) >= 32)
+
+    def test_ws_frame_roundtrip(self) -> None:
+        # Build a masked client frame and verify we can unmask & read it
+        s1, s2 = socket.socketpair()
+        try:
+            s1.sendall(_build_ws_frame(0x1, b'{"type":"state","mode":"REMOTE"}'))
+            opcode, payload = _read_ws_frame(s2)
+            self.assertEqual(opcode, 0x1)
+            self.assertEqual(json.loads(payload.decode("utf-8"))["mode"], "REMOTE")
+        finally:
+            s1.close()
+            s2.close()
+
+    def test_relay_agent_command_dispatch(self) -> None:
+        sm = StateManager(MockDisplayBackend(), MockPowerManager(), initial_mode=Mode.NORMAL)
+        agent = RelayAgent("https://example.workers.dev", sm)
+        agent._handle_message(json.dumps({"type": "command", "action": "on"}))
+        self.assertEqual(sm.mode, Mode.REMOTE)
+        agent._handle_message(json.dumps({"type": "command", "action": "off"}))
+        self.assertEqual(sm.mode, Mode.NORMAL)
+        agent._handle_message(json.dumps({"type": "command", "action": "toggle"}))
+        self.assertEqual(sm.mode, Mode.REMOTE)
+
+    @patch("away_mode.relay.urllib.request.urlopen")
+    def test_request_pairing_code(self, mock_urlopen) -> None:
+        resp_mock = io.BytesIO(
+            json.dumps({"code": "482-910", "expires_at": 123456, "pair_url": "https://r.dev/?code=482-910"}).encode()
+        )
+        resp_mock.__enter__ = lambda s: s
+        resp_mock.__exit__ = lambda s, *a: None
+        mock_urlopen.return_value = resp_mock
+
+        res = request_pairing_code("https://r.dev", DeviceIdentity("dev1", "sec1"))
+        self.assertEqual(res["code"], "482-910")
+
+
+if __name__ == "__main__":
+    unittest.main()

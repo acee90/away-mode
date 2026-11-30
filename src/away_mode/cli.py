@@ -69,6 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show current mode status")
     sub.add_parser("daemon", help="Run the background away-mode server daemon")
     sub.add_parser("gui", help="Open Settings & Control GUI window")
+    pair_parser = sub.add_parser("pair", help="Generate a 6-digit pairing code & QR for client apps")
+    pair_parser.add_argument("--relay", help="Cloudflare Relay URL (overrides config relay.url)")
     sub.add_parser("mcp", help="Run MCP stdio server for AI agents (Claude, Gemini, GPT)")
     sub.add_parser("init-config", help="Create default config.toml with a random X-Token")
     return parser
@@ -117,6 +119,31 @@ def main(argv: list[str] | None = None) -> int:
         from away_mode.gui import launch_gui
 
         return launch_gui(config_path)
+
+    if args.command == "pair":
+        from away_mode.relay import load_or_create_identity, render_qr_terminal, request_pairing_code
+
+        relay_url = (args.relay or cfg.relay.url).strip()
+        if not relay_url:
+            print(
+                "Error: Relay URL is not configured. Pass --relay https://<your-worker>.workers.dev "
+                "or set [relay] url in config.toml.",
+                file=sys.stderr,
+            )
+            return 1
+        ident = load_or_create_identity()
+        try:
+            res = request_pairing_code(relay_url, ident)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        qr = render_qr_terminal(res["pair_url"])
+        if qr:
+            print(qr)
+        print(f"Pairing Code : {res['code']}  (valid for 5 minutes)")
+        print(f"Client URL   : {res['pair_url']}")
+        print(f"Device ID    : {ident.device_id}")
+        return 0
 
     client = _build_client(args, cfg)
     try:

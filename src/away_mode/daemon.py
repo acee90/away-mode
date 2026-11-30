@@ -12,6 +12,7 @@ from away_mode.config import Config, default_socket_path
 from away_mode.display import create_display_backend
 from away_mode.failsafe import FailsafeMonitor
 from away_mode.power import PowerManager
+from away_mode.relay import RelayAgent
 from away_mode.server import UnixControlServer, WebhookServer
 from away_mode.state import Mode, StateManager
 from away_mode.tray import TrayIndicator
@@ -40,6 +41,7 @@ class AwayModeDaemon:
         self._unix_server = UnixControlServer(socket_path=sock_path, state_manager=self._state)
         self._server = WebhookServer(cfg=cfg.server, state_manager=self._state)
         self._tray = TrayIndicator(cfg=cfg.tray, state_manager=self._state)
+        self._relay = RelayAgent(relay_url=cfg.relay.url, state_manager=self._state)
         self._stop_event = threading.Event()
 
     def _handle_failsafe_trigger(self, reason: str) -> None:
@@ -54,9 +56,11 @@ class AwayModeDaemon:
         self._server.start()
         self._failsafe.start()
         self._tray.start()
+        self._relay.start()
 
     def stop(self) -> None:
         logger.info("Stopping away-mode daemon")
+        self._relay.stop()
         self._tray.stop()
         self._failsafe.stop()
         self._server.stop()
