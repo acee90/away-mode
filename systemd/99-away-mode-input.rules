@@ -1,2 +1,2 @@
-# Allow members of the 'input' group to read /dev/input/event* for physical failsafe detection
-SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="input"
+# Allow members of the 'input' group (and active local session via uaccess) to read /dev/input/event*
+SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="input", TAG+="uaccess"

@@ -117,27 +117,51 @@ if [ ! -e /usr/local/bin/away-mode ] && [ -w /usr/local/bin ]; then
   ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode
 fi
 
-echo "[6/6] Checking optional system permissions & packages..."
+echo "[6/6] Applying system permissions & optional packages..."
 NEED_INPUT=0
-if ! id -nG "${USER}" | tr ' ' '\n' | grep -qx "input"; then
+if ! id -nG "${USER}" | tr ' ' '\n' | grep -qx "input" || [ ! -f /etc/udev/rules.d/99-away-mode-input.rules ]; then
   NEED_INPUT=1
 fi
 NEED_TRAY=0
-if ! python3 -c "import gi; gi.require_version('AyatanaAppIndicator3', '0.1')" 2>/dev/null; then
+if ! python3 -c "import gi; gi.require_version('AyatanaAppIndicator3', '0.1')" 2>/dev/null || ! command -v qrencode >/dev/null 2>&1; then
   NEED_TRAY=1
+fi
+NEED_SYMLINK=0
+if [ ! -e /usr/local/bin/away-mode ]; then
+  NEED_SYMLINK=1
+fi
+
+run_sudo() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  elif sudo -n true 2>/dev/null; then
+    sudo "$@"
+  elif [ -r /dev/tty ]; then
+    sudo "$@" < /dev/tty
+  else
+    return 1
+  fi
+}
+
+if [ "${NEED_TRAY}" -eq 1 ] || [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ]; then
+  if [ "${NEED_TRAY}" -eq 1 ]; then
+    run_sudo apt-get update -qq || true
+    run_sudo apt-get install -y gir1.2-ayatanaappindicator3-0.1 qrencode || true
+  fi
+  if [ "${NEED_INPUT}" -eq 1 ]; then
+    run_sudo usermod -aG input "${USER}" || true
+    run_sudo cp "${REPO_DIR}/systemd/99-away-mode-input.rules" /etc/udev/rules.d/99-away-mode-input.rules || true
+    run_sudo udevadm control --reload-rules || true
+    run_sudo udevadm trigger --subsystem-match=input || true
+  fi
+  if [ "${NEED_SYMLINK}" -eq 1 ]; then
+    run_sudo ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode || true
+    run_sudo ln -sf "${BIN_DIR}/away-mode-mcp" /usr/local/bin/away-mode-mcp || true
+  fi
+  systemctl --user restart away-mode.service || true
 fi
 
 echo ""
-echo "away-mode installed successfully!"
-echo "Service status: systemctl --user status away-mode.service"
-if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_TRAY}" -eq 1 ]; then
-  echo ""
-  echo "Recommended 1-time system setup (copy & run):"
-  if [ "${NEED_TRAY}" -eq 1 ]; then
-    echo "  sudo apt-get install -y gir1.2-ayatanaappindicator3-0.1 qrencode"
-  fi
-  if [ "${NEED_INPUT}" -eq 1 ]; then
-    echo "  sudo usermod -aG input ${USER} && sudo cp \"${REPO_DIR}/systemd/99-away-mode-input.rules\" /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
-    echo "  (Log out and log back in for 'input' group permissions to take effect)"
-  fi
-fi
+echo "away-mode installed and running!"
+echo "Check status : systemctl --user status away-mode.service"
+echo "Pair device  : away-mode pair"
