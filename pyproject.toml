@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 away-mode = "away_mode.cli:main"
+away-mode-mcp = "away_mode.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

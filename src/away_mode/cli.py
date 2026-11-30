@@ -1,4 +1,4 @@
-"""CLI entry point for away-mode."""
+"""CLI entry point for away-mode (client & server)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,10 @@ import json
 import logging
 import secrets
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 
+from away_mode.client import AwayModeClient, ClientConfig, ClientError
 from away_mode.config import DEFAULT_CONFIG_PATH, Config, default_socket_path, load_config
-from away_mode.daemon import AwayModeDaemon
-from away_mode.server import send_unix_command
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -29,28 +26,6 @@ def _api_base_url(cfg: Config) -> str:
     if host in ("0.0.0.0", "::", ""):
         host = "127.0.0.1"
     return f"http://{host}:{cfg.server.port}"
-
-
-def _request_api(cfg: Config, path: str, method: str = "GET") -> dict:
-    url = f"{_api_base_url(cfg)}{path}"
-    headers = {}
-    if cfg.server.token:
-        headers["X-Token"] = cfg.server.token
-    req = urllib.request.Request(url, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        print(f"Error ({exc.code}): {body}", file=sys.stderr)
-        sys.exit(1)
-    except urllib.error.URLError as exc:
-        print(
-            f"Cannot connect to away-mode daemon at {url}: {exc.reason}\n"
-            "Is the service running? Try: systemctl --user start away-mode",
-            file=sys.stderr,
-        )
-        sys.exit(1)
 
 
 def _cmd_init_config(config_path: Path) -> int:
@@ -82,6 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Ubuntu remote control mode & physical monitor failsafe CLI",
     )
     parser.add_argument("-c", "--config", help="Path to config.toml")
+    parser.add_argument("--url", help="Remote server URL (e.g. http://100.x.y.z:8765)")
+    parser.add_argument("--token", help="Webhook X-Token for remote HTTP control")
+    parser.add_argument("--ssh", help="Control remote host via SSH (e.g. user@host)")
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -89,27 +67,27 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("off", help="Switch to NORMAL mode (physical monitor primary, virtual OFF)")
     sub.add_parser("toggle", help="Toggle between NORMAL and REMOTE mode")
     sub.add_parser("status", help="Show current mode status")
-    sub.add_parser("daemon", help="Run the background away-mode daemon")
+    sub.add_parser("daemon", help="Run the background away-mode server daemon")
     sub.add_parser("gui", help="Open Settings & Control GUI window")
+    sub.add_parser("mcp", help="Run MCP stdio server for AI agents (Claude, Gemini, GPT)")
     sub.add_parser("init-config", help="Create default config.toml with a random X-Token")
     return parser
 
 
-def _send_command(cfg: Config, action: str) -> dict:
+def _build_client(args: argparse.Namespace, cfg: Config) -> AwayModeClient:
     sock_path = Path(cfg.server.socket_path) if cfg.server.socket_path else default_socket_path()
-    if sock_path.exists():
-        try:
-            res = send_unix_command(sock_path, action, reason="cli")
-            if "error" in res:
-                print(f"Error: {res}", file=sys.stderr)
-                sys.exit(1)
-            return res
-        except OSError as exc:
-            logging.getLogger(__name__).debug("Unix socket request failed (%s), falling back to HTTP", exc)
-
-    if action == "status":
-        return _request_api(cfg, "/status", method="GET")
-    return _request_api(cfg, f"/state?state={action}", method="POST")
+    # If neither --ssh nor --url is passed and no local socket exists, fall back to configured HTTP endpoint
+    url = args.url or ""
+    if not url and not args.ssh and not sock_path.exists() and Path(args.config or DEFAULT_CONFIG_PATH).exists():
+        url = _api_base_url(cfg)
+    return AwayModeClient(
+        ClientConfig(
+            socket_path=sock_path,
+            url=url,
+            token=args.token or cfg.server.token,
+            ssh_target=args.ssh or "",
+        )
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -121,9 +99,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init-config":
         return _cmd_init_config(config_path)
 
+    if args.command == "mcp":
+        from away_mode.mcp_server import main as mcp_main
+
+        return mcp_main()
+
     cfg = load_config(config_path)
 
     if args.command == "daemon":
+        from away_mode.daemon import AwayModeDaemon
+
         daemon = AwayModeDaemon(cfg)
         daemon.run_forever()
         return 0
@@ -133,11 +118,22 @@ def main(argv: list[str] | None = None) -> int:
 
         return launch_gui(config_path)
 
-    if args.command in ("status", "on", "off", "toggle"):
-        res = _send_command(cfg, args.command)
-    else:
-        parser.print_help()
-        return 2
+    client = _build_client(args, cfg)
+    try:
+        if args.command == "status":
+            res = client.status()
+        elif args.command == "on":
+            res = client.on()
+        elif args.command == "off":
+            res = client.off()
+        elif args.command == "toggle":
+            res = client.toggle()
+        else:
+            parser.print_help()
+            return 2
+    except ClientError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     print(json.dumps(res, indent=2))
     return 0
