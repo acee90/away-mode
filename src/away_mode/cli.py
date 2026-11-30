@@ -73,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     pair_parser.add_argument("--relay", help="Cloudflare Relay URL (overrides config relay.url)")
     sub.add_parser("mcp", help="Run MCP stdio server for AI agents (Claude, Gemini, GPT)")
     sub.add_parser("init-config", help="Create default config.toml with a random X-Token")
+    uninstall_parser = sub.add_parser("uninstall", help="Uninstall away-mode service, launchers, and desktop entry")
+    uninstall_parser.add_argument("--purge", action="store_true", help="Also remove ~/.config/away-mode and udev rule")
     return parser
 
 
@@ -105,6 +107,18 @@ def main(argv: list[str] | None = None) -> int:
         from away_mode.mcp_server import main as mcp_main
 
         return mcp_main()
+
+    if args.command == "uninstall":
+        import subprocess
+
+        script = Path(__file__).resolve().parents[2] / "scripts" / "uninstall.sh"
+        if not script.exists():
+            print(f"Error: uninstall script not found at {script}", file=sys.stderr)
+            return 1
+        cmd = ["bash", str(script)]
+        if args.purge:
+            cmd.append("--purge")
+        return subprocess.run(cmd, check=False).returncode
 
     cfg = load_config(config_path)
 

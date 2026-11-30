@@ -319,6 +319,15 @@ export default {
       ].join("\n");
       return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
+    if (url.pathname === "/uninstall.sh") {
+      const script = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        'curl -fsSL "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/uninstall.sh" | bash -s -- "$@"',
+        "",
+      ].join("\n");
+      return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
 
     if (url.pathname === "/api/pair/init" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as {

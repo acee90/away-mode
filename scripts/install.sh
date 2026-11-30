@@ -1,6 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+for arg in "$@"; do
+  case "${arg}" in
+    -h|--help)
+      cat <<'HELP'
+Usage: install.sh [OPTIONS]
+
+Install or update away-mode on Ubuntu Desktop.
+
+Options:
+  -h, --help        Show this help message and exit
+  --uninstall       Uninstall away-mode (use --purge to also remove config)
+  --purge           Used with --uninstall to remove ~/.config/away-mode and udev rule
+
+Environment variables:
+  AWAY_MODE_RELAY_URL   Pre-configure [relay] url in config.toml
+  AWAY_MODE_REPO_URL    Override git repository URL
+HELP
+      exit 0
+      ;;
+    --uninstall)
+      UNINSTALL_URL="https://raw.githubusercontent.com/acee90/away-mode/main/scripts/uninstall.sh"
+      SCRIPT_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)"
+      if [ -n "${SCRIPT_SELF_DIR}" ] && [ -f "${SCRIPT_SELF_DIR}/uninstall.sh" ]; then
+        exec bash "${SCRIPT_SELF_DIR}/uninstall.sh" "$@"
+      else
+        exec bash <(curl -fsSL "${UNINSTALL_URL}") "$@"
+      fi
+      ;;
+  esac
+done
+
 REPO_URL="${AWAY_MODE_REPO_URL:-https://github.com/acee90/away-mode.git}"
 INSTALL_BASE="${HOME}/.local/share/away-mode"
 BIN_DIR="${HOME}/.local/bin"
