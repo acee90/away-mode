@@ -187,13 +187,8 @@ export const PWA_HTML = `<!DOCTYPE html>
     });
 
     const saved = loadPairing();
-    const params = new URLSearchParams(location.search);
-    const qrCode = params.get("code");
     if (saved) {
       startControl(saved);
-    } else if (qrCode) {
-      codeInput.value = qrCode;
-      claimCode(qrCode);
     }
   </script>
 </body>

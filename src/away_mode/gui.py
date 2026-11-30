@@ -333,7 +333,7 @@ def launch_pair_gui(config_path: Path, relay_url: str = "", parent: object | Non
         return 1
 
     title_lbl = Gtk.Label()
-    title_lbl.set_markup("<b>스마트폰 또는 원격 PC에서 연결하세요</b>")
+    title_lbl.set_markup("<b>QR로 웹 앱을 연 뒤 아래 6자리 코드를 입력하세요</b>")
     box.pack_start(title_lbl, False, False, 0)
 
     drawing = Gtk.DrawingArea()

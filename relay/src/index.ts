@@ -370,7 +370,7 @@ export default {
         return Response.json({
           code: res.code,
           expires_at: res.expiresAt,
-          pair_url: `${url.origin}/?code=${encodeURIComponent(res.code)}`,
+          pair_url: `${url.origin}/`,
         });
       } catch (err) {
         return Response.json({ error: String(err) }, { status: 403 });
