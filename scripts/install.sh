@@ -157,6 +157,12 @@ NEED_SYMLINK=0
 if [ ! -e /usr/local/bin/away-mode ]; then
   NEED_SYMLINK=1
 fi
+NEED_VKMS=0
+if [ -d /sys/class/drm ] && ! ls /sys/class/drm/card*-Virtual-* >/dev/null 2>&1; then
+  if modinfo vkms >/dev/null 2>&1 && [ ! -f /etc/modules-load.d/away-mode-vkms.conf ]; then
+    NEED_VKMS=1
+  fi
+fi
 
 run_sudo() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -170,12 +176,16 @@ run_sudo() {
   fi
 }
 
-if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ]; then
+if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" -eq 1 ]; then
   if [ "${NEED_INPUT}" -eq 1 ]; then
     run_sudo usermod -aG input "${USER}" || true
     run_sudo cp "${REPO_DIR}/systemd/99-away-mode-input.rules" /etc/udev/rules.d/99-away-mode-input.rules || true
     run_sudo udevadm control --reload-rules || true
     run_sudo udevadm trigger --subsystem-match=input || true
+  fi
+  if [ "${NEED_VKMS}" -eq 1 ]; then
+    run_sudo modprobe vkms || true
+    echo "vkms" | run_sudo tee /etc/modules-load.d/away-mode-vkms.conf >/dev/null || true
   fi
   if [ "${NEED_SYMLINK}" -eq 1 ]; then
     run_sudo ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode || true

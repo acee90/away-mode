@@ -282,13 +282,17 @@ class RelayAgent:
         if msg_type != "command":
             return
         action = str(msg.get("action", "")).lower()
-        if action == "on":
-            self._state_manager.set_mode(Mode.REMOTE, reason="relay")
-        elif action == "off":
-            self._state_manager.set_mode(Mode.NORMAL, reason="relay")
-        elif action == "toggle":
-            self._state_manager.toggle(reason="relay")
-        elif action == "status":
+        try:
+            if action == "on":
+                self._state_manager.set_mode(Mode.REMOTE, reason="relay")
+            elif action == "off":
+                self._state_manager.set_mode(Mode.NORMAL, reason="relay")
+            elif action == "toggle":
+                self._state_manager.toggle(reason="relay")
+            elif action == "status":
+                self._send_state()
+        except Exception as exc:
+            logger.error("Failed to execute relay command '%s': %s", action, exc)
             self._send_state()
 
     def _run(self) -> None:

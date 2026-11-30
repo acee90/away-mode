@@ -132,7 +132,15 @@ class GnomeWaylandBackend:
         # Step 2: Disable physical monitor by applying only the virtual display
         cmd_step2 = ["gdctl", "set"]
         cmd_step2.extend(self._build_monitor_args(virt, virt_mode, primary=True))
-        _run_cmd(cmd_step2)
+        try:
+            _run_cmd(cmd_step2)
+        except DisplayError as exc:
+            if "not found" in str(exc):
+                raise DisplayError(
+                    f"Virtual monitor '{virt}' not found. "
+                    "Enable kernel virtual display (sudo modprobe vkms) or connect a dummy plug."
+                ) from exc
+            raise
         logger.info("Switched to REMOTE display: primary=%s, physical=%s OFF", virt, phys)
 
     def enter_normal(self) -> None:
