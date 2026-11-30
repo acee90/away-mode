@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import webbrowser
 from pathlib import Path
 
 from away_mode.autostart import (
@@ -214,6 +215,8 @@ def launch_gui(config_path: Path) -> int:
     # --- Bottom Buttons & Feedback ---
     msg_label = Gtk.Label(xalign=0)
     btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    help_btn = Gtk.Button(label="도움말 (GitHub)")
+    help_btn.connect("clicked", lambda _b: webbrowser.open("https://github.com/acee90/away-mode#readme"))
     save_btn = Gtk.Button(label="설정 저장 및 적용")
     save_btn.get_style_context().add_class("suggested-action")
     close_btn = Gtk.Button(label="닫기")
@@ -257,6 +260,7 @@ def launch_gui(config_path: Path) -> int:
         refresh_status()
 
     save_btn.connect("clicked", on_save_clicked)
+    btn_row.pack_start(help_btn, False, False, 0)
     btn_row.pack_start(msg_label, True, True, 0)
     btn_row.pack_end(save_btn, False, False, 0)
     btn_row.pack_end(close_btn, False, False, 0)
