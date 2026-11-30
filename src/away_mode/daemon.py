@@ -42,6 +42,7 @@ class AwayModeDaemon:
         self._server = WebhookServer(cfg=cfg.server, state_manager=self._state)
         self._tray = TrayIndicator(cfg=cfg.tray, state_manager=self._state)
         self._relay = RelayAgent(relay_url=cfg.relay.url, state_manager=self._state)
+        self._relay.subscribe_status(self._tray.update_relay_status)
         self._stop_event = threading.Event()
 
     def _handle_failsafe_trigger(self, reason: str) -> None:

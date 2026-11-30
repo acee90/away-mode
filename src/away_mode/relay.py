@@ -204,6 +204,19 @@ class RelayAgent:
         self._thread: threading.Thread | None = None
         self._sock_lock = threading.Lock()
         self._sock: socket.socket | None = None
+        self.connected = False
+        self.connected_clients = 0
+        self._status_listeners: list[Any] = []
+
+    def subscribe_status(self, callback: Any) -> None:
+        self._status_listeners.append(callback)
+
+    def _notify_status(self) -> None:
+        for cb in list(self._status_listeners):
+            try:
+                cb(self.connected, self.connected_clients)
+            except Exception:
+                logger.exception("Relay status listener failed")
 
     def start(self) -> None:
         if not self._relay_url:
@@ -258,7 +271,12 @@ class RelayAgent:
             msg = json.loads(text)
         except json.JSONDecodeError:
             return
-        if msg.get("type") != "command":
+        msg_type = msg.get("type")
+        if msg_type == "clients":
+            self.connected_clients = int(msg.get("count", 0) or 0)
+            self._notify_status()
+            return
+        if msg_type != "command":
             return
         action = str(msg.get("action", "")).lower()
         if action == "on":
@@ -281,6 +299,8 @@ class RelayAgent:
                 sock = _connect_websocket(ws_url)
                 with self._sock_lock:
                     self._sock = sock
+                self.connected = True
+                self._notify_status()
                 backoff = 2.0
                 logger.info("Connected to relay as device %s", ident.device_id)
                 self._send_state()
@@ -306,6 +326,9 @@ class RelayAgent:
             except Exception as exc:
                 logger.warning("Relay connection error: %s (retrying in %.0fs)", exc, backoff)
             finally:
+                self.connected = False
+                self.connected_clients = 0
+                self._notify_status()
                 with self._sock_lock:
                     if self._sock is not None:
                         try:

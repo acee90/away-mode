@@ -4,6 +4,7 @@ from evdev import ecodes
 
 from away_mode.failsafe import (
     BUS_VIRTUAL,
+    EscTapDetector,
     KeyboardShortcutDetector,
     RightClickDetector,
     is_physical_input_device,
@@ -47,6 +48,19 @@ class TestFailsafe(unittest.TestCase):
         self.assertFalse(kb.feed(ecodes.KEY_M, 0))
         self.assertFalse(kb.feed(ecodes.KEY_LEFTALT, 1))
         self.assertTrue(kb.feed(ecodes.KEY_M, 1))  # Ctrl + Alt + M
+
+    def test_esc_tap_detector_triggers_on_3_presses(self) -> None:
+        det = EscTapDetector(required_count=3, window_sec=2.5)
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=1.0))
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 0, timestamp=1.1))
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=1.5))
+        self.assertTrue(det.feed(ecodes.KEY_ESC, 1, timestamp=2.0))
+
+    def test_esc_tap_detector_ignores_slow_presses(self) -> None:
+        det = EscTapDetector(required_count=3, window_sec=2.5)
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=1.0))
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=2.5))
+        self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=4.0))
 
 
 if __name__ == "__main__":

@@ -108,6 +108,25 @@ def _launch_settings_gui() -> None:
         logger.exception("Failed to launch settings GUI")
 
 
+def _launch_pair_gui() -> None:
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "away_mode.cli", "pair", "--gui"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        logger.exception("Failed to launch pairing GUI")
+
+
+def format_relay_status(relay_connected: bool, client_count: int) -> str:
+    if not relay_connected:
+        return "연결된 기기: 릴레이 미연결"
+    if client_count <= 0:
+        return "연결된 기기: 0대 (대기 중)"
+    return f"연결된 기기: {client_count}대 연결됨"
+
+
 def _load_appindicator() -> tuple[Any, Any, Any] | None:
     """Try loading Gtk 3.0 and AyatanaAppIndicator3 / AppIndicator3."""
     try:
@@ -142,6 +161,14 @@ class _DBusStatusNotifierTray:
         self._thread: threading.Thread | None = None
         self._revision = 1
         self._reg_ids: list[int] = []
+        self._relay_connected = False
+        self._client_count = 0
+
+    def update_relay_status(self, relay_connected: bool, client_count: int) -> None:
+        self._relay_connected = relay_connected
+        self._client_count = client_count
+        if self._loop is not None and self._bus is not None:
+            self._GLib.idle_add(self._emit_updates)
 
     def start(self) -> bool:
         try:
@@ -280,11 +307,14 @@ class _DBusStatusNotifierTray:
         GLib = self._GLib
         if method_name == "GetLayout":
             pres = presentation_for_mode(self._sm.mode)
+            relay_text = format_relay_status(self._relay_connected, self._client_count)
             children = [
                 self._menu_item(1, pres.status_text, enabled=False),
-                self._menu_item(2, "", item_type="separator"),
-                self._menu_item(3, pres.toggle_text, enabled=True),
-                self._menu_item(4, "설정...", enabled=True),
+                self._menu_item(2, relay_text, enabled=False),
+                self._menu_item(3, "", item_type="separator"),
+                self._menu_item(4, "기기 연결 (QR / 페어링 코드)...", enabled=True),
+                self._menu_item(5, pres.toggle_text, enabled=True),
+                self._menu_item(6, "설정...", enabled=True),
             ]
             root = (0, {"children-display": GLib.Variant("s", "submenu")}, children)
             invocation.return_value(GLib.Variant("(u(ia{sv}av))", (self._revision, root)))
@@ -297,9 +327,11 @@ class _DBusStatusNotifierTray:
         if method_name == "Event":
             item_id, event_id, _data, _ts = params.unpack()
             if event_id == "clicked":
-                if item_id == 3:
+                if item_id == 4:
+                    _launch_pair_gui()
+                elif item_id == 5:
                     self._toggle_async()
-                elif item_id == 4:
+                elif item_id == 6:
                     _launch_settings_gui()
             invocation.return_value(None)
             return
@@ -332,10 +364,26 @@ class TrayIndicator:
         self._glib: Any = None
         self._indicator: Any = None
         self._status_item: Any = None
+        self._relay_item: Any = None
         self._toggle_item: Any = None
         self._thread: threading.Thread | None = None
         self._started = False
         self._dbus_tray: _DBusStatusNotifierTray | None = None
+        self._relay_connected = False
+        self._client_count = 0
+
+    def update_relay_status(self, relay_connected: bool, client_count: int) -> None:
+        self._relay_connected = relay_connected
+        self._client_count = client_count
+        if self._dbus_tray is not None:
+            self._dbus_tray.update_relay_status(relay_connected, client_count)
+        elif self._started and self._glib is not None:
+            self._glib.idle_add(self._apply_relay_label)
+
+    def _apply_relay_label(self) -> bool:
+        if self._relay_item is not None:
+            self._relay_item.set_label(format_relay_status(self._relay_connected, self._client_count))
+        return False
 
     def start(self) -> None:
         if not self._cfg.enabled:
@@ -348,6 +396,7 @@ class TrayIndicator:
         loaded = _load_appindicator()
         if loaded is None:
             dbus_tray = _DBusStatusNotifierTray(self._state_manager)
+            dbus_tray.update_relay_status(self._relay_connected, self._client_count)
             if dbus_tray.start():
                 self._dbus_tray = dbus_tray
             return
@@ -369,7 +418,15 @@ class TrayIndicator:
         self._status_item.set_sensitive(False)
         menu.append(self._status_item)
 
+        self._relay_item = self._gtk.MenuItem(label=format_relay_status(self._relay_connected, self._client_count))
+        self._relay_item.set_sensitive(False)
+        menu.append(self._relay_item)
+
         menu.append(self._gtk.SeparatorMenuItem())
+
+        pair_item = self._gtk.MenuItem(label="기기 연결 (QR / 페어링 코드)...")
+        pair_item.connect("activate", lambda _w: _launch_pair_gui())
+        menu.append(pair_item)
 
         self._toggle_item = self._gtk.MenuItem(label=pres.toggle_text)
         self._toggle_item.connect("activate", self._on_toggle_clicked)

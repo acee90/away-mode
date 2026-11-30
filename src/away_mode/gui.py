@@ -133,6 +133,8 @@ def launch_gui(config_path: Path) -> int:
     fs_kb_switch = Gtk.Switch(active=cfg.failsafe.keyboard_shortcut_enabled, halign=Gtk.Align.END)
     fs_clicks_spin = Gtk.SpinButton.new_with_range(2, 20, 1)
     fs_clicks_spin.set_value(cfg.failsafe.right_click_count)
+    fs_esc_spin = Gtk.SpinButton.new_with_range(2, 10, 1)
+    fs_esc_spin.set_value(cfg.failsafe.esc_press_count)
     fs_window_spin = Gtk.SpinButton.new_with_range(0.5, 10.0, 0.5)
     fs_window_spin.set_digits(1)
     fs_window_spin.set_value(cfg.failsafe.time_window_sec)
@@ -141,41 +143,72 @@ def launch_gui(config_path: Path) -> int:
     fs_grid.attach(fs_enabled_switch, 1, 0, 1, 1)
     fs_grid.attach(Gtk.Label(label="마우스 우클릭 횟수", xalign=0), 0, 1, 1, 1)
     fs_grid.attach(fs_clicks_spin, 1, 1, 1, 1)
-    fs_grid.attach(Gtk.Label(label="감지 시간 창 (초)", xalign=0), 0, 2, 1, 1)
-    fs_grid.attach(fs_window_spin, 1, 2, 1, 1)
-    fs_grid.attach(Gtk.Label(label="키보드 단축키 (Ctrl+Alt+M)", xalign=0), 0, 3, 1, 1)
-    fs_grid.attach(fs_kb_switch, 1, 3, 1, 1)
+    fs_grid.attach(Gtk.Label(label="키보드 ESC 연타 횟수", xalign=0), 0, 2, 1, 1)
+    fs_grid.attach(fs_esc_spin, 1, 2, 1, 1)
+    fs_grid.attach(Gtk.Label(label="감지 시간 창 (초)", xalign=0), 0, 3, 1, 1)
+    fs_grid.attach(fs_window_spin, 1, 3, 1, 1)
+    fs_grid.attach(Gtk.Label(label="키보드 단축키 (Ctrl+Alt+M)", xalign=0), 0, 4, 1, 1)
+    fs_grid.attach(fs_kb_switch, 1, 4, 1, 1)
     root.pack_start(fs_frame, False, False, 0)
 
-    # --- Section 5: Webhook ---
-    srv_frame = Gtk.Frame(label=" Webhook / 원격 API ")
+    # --- Section 5: Relay & Webhook ---
+    srv_frame = Gtk.Frame(label=" 릴레이 / Webhook 원격 API ")
     srv_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
     srv_grid.set_border_width(10)
     srv_frame.add(srv_grid)
+
+    relay_entry = Gtk.Entry(text=cfg.relay.url, hexpand=True)
+    relay_entry.set_placeholder_text("https://away-mode-relay.<subdomain>.workers.dev")
+    pair_btn = Gtk.Button(label="QR / 페어링 코드")
+    pair_btn.connect("clicked", lambda _b: launch_pair_gui(config_path, relay_entry.get_text().strip(), parent=win))
+
+    relay_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    relay_row.pack_start(relay_entry, True, True, 0)
+    relay_row.pack_end(pair_btn, False, False, 0)
 
     host_entry = Gtk.Entry(text=cfg.server.host, hexpand=True)
     port_spin = Gtk.SpinButton.new_with_range(1024, 65535, 1)
     port_spin.set_value(cfg.server.port)
     token_entry = Gtk.Entry(text=cfg.server.token, hexpand=True)
     token_entry.set_visibility(False)
-    regen_btn = Gtk.Button(label="토큰 재발급")
+
+    eye_btn = Gtk.ToggleButton(label="👁")
+    eye_btn.set_tooltip_text("토큰 보기 / 숨기기")
+    eye_btn.connect("toggled", lambda btn: token_entry.set_visibility(btn.get_active()))
+
+    copy_btn = Gtk.Button(label="복사")
+
+    def on_copy_token(_btn) -> None:
+        from gi.repository import Gdk
+
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text(token_entry.get_text(), -1)
+        msg_label.set_text("X-Token이 클립보드에 복사되었습니다.")
+
+    copy_btn.connect("clicked", on_copy_token)
+
+    regen_btn = Gtk.Button(label="재발급")
 
     def on_regen_token(_btn) -> None:
         token_entry.set_text(secrets.token_urlsafe(32))
-        token_entry.set_visibility(True)
+        eye_btn.set_active(True)
 
     regen_btn.connect("clicked", on_regen_token)
 
     token_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     token_row.pack_start(token_entry, True, True, 0)
+    token_row.pack_start(eye_btn, False, False, 0)
+    token_row.pack_start(copy_btn, False, False, 0)
     token_row.pack_end(regen_btn, False, False, 0)
 
-    srv_grid.attach(Gtk.Label(label="바인드 IP", xalign=0), 0, 0, 1, 1)
-    srv_grid.attach(host_entry, 1, 0, 1, 1)
-    srv_grid.attach(Gtk.Label(label="포트", xalign=0), 0, 1, 1, 1)
-    srv_grid.attach(port_spin, 1, 1, 1, 1)
-    srv_grid.attach(Gtk.Label(label="X-Token", xalign=0), 0, 2, 1, 1)
-    srv_grid.attach(token_row, 1, 2, 1, 1)
+    srv_grid.attach(Gtk.Label(label="릴레이 URL", xalign=0), 0, 0, 1, 1)
+    srv_grid.attach(relay_row, 1, 0, 1, 1)
+    srv_grid.attach(Gtk.Label(label="로컬 바인드 IP", xalign=0), 0, 1, 1, 1)
+    srv_grid.attach(host_entry, 1, 1, 1, 1)
+    srv_grid.attach(Gtk.Label(label="로컬 포트", xalign=0), 0, 2, 1, 1)
+    srv_grid.attach(port_spin, 1, 2, 1, 1)
+    srv_grid.attach(Gtk.Label(label="Webhook X-Token", xalign=0), 0, 3, 1, 1)
+    srv_grid.attach(token_row, 1, 3, 1, 1)
     root.pack_start(srv_frame, False, False, 0)
 
     # --- Bottom Buttons & Feedback ---
@@ -193,6 +226,7 @@ def launch_gui(config_path: Path) -> int:
             failsafe=cfg.failsafe,
             server=cfg.server,
             tray=cfg.tray,
+            relay=cfg.relay,
         )
         new_cfg.display.virtual_connector = virt_conn_entry.get_text().strip() or "Virtual-1"
         new_cfg.display.virtual_mode = virt_mode_entry.get_text().strip() or "1920x1080@60.000"
@@ -200,8 +234,10 @@ def launch_gui(config_path: Path) -> int:
         new_cfg.power.inhibit_sleep = sleep_switch.get_active()
         new_cfg.failsafe.enabled = fs_enabled_switch.get_active()
         new_cfg.failsafe.right_click_count = int(fs_clicks_spin.get_value())
+        new_cfg.failsafe.esc_press_count = int(fs_esc_spin.get_value())
         new_cfg.failsafe.time_window_sec = float(fs_window_spin.get_value())
         new_cfg.failsafe.keyboard_shortcut_enabled = fs_kb_switch.get_active()
+        new_cfg.relay.url = relay_entry.get_text().strip()
         new_cfg.server.host = host_entry.get_text().strip() or "127.0.0.1"
         new_cfg.server.port = int(port_spin.get_value())
         new_cfg.server.token = token_entry.get_text().strip()
@@ -230,4 +266,114 @@ def launch_gui(config_path: Path) -> int:
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     Gtk.main()
+    return 0
+
+
+def launch_pair_gui(config_path: Path, relay_url: str = "", parent: object | None = None) -> int:
+    """Open a GTK window displaying the QR code and 6-digit pairing code."""
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+    except Exception as exc:
+        print(f"Cannot launch pairing GUI: {exc}")
+        return 1
+
+    from away_mode.qr import encode_qr_matrix
+    from away_mode.relay import load_or_create_identity, request_pairing_code
+
+    cfg = load_config(config_path)
+    target_relay = (relay_url or cfg.relay.url).strip()
+
+    dlg = Gtk.Window(title="Away Mode 기기 연결 (QR / 페어링 코드)")
+    dlg.set_default_size(360, 460)
+    dlg.set_border_width(16)
+    dlg.set_position(Gtk.WindowPosition.CENTER)
+    if parent is not None:
+        dlg.set_transient_for(parent)  # type: ignore[arg-type]
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    dlg.add(box)
+
+    if not target_relay:
+        err_lbl = Gtk.Label(label="릴레이 URL이 설정되지 않았습니다.\n설정 창에서 릴레이 URL을 먼저 입력하세요.")
+        err_lbl.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(err_lbl, True, True, 0)
+        ok_btn = Gtk.Button(label="닫기")
+        ok_btn.connect("clicked", lambda _b: dlg.destroy() if parent else Gtk.main_quit())
+        box.pack_end(ok_btn, False, False, 0)
+        dlg.show_all()
+        if parent is None:
+            dlg.connect("destroy", Gtk.main_quit)
+            Gtk.main()
+        return 1
+
+    ident = load_or_create_identity()
+    try:
+        res = request_pairing_code(target_relay, ident)
+        code = res["code"]
+        pair_url = res["pair_url"]
+        matrix = encode_qr_matrix(pair_url)
+    except Exception as exc:
+        err_lbl = Gtk.Label(label=f"페어링 코드 발급 실패:\n{exc}")
+        err_lbl.set_line_wrap(True)
+        box.pack_start(err_lbl, True, True, 0)
+        ok_btn = Gtk.Button(label="닫기")
+        ok_btn.connect("clicked", lambda _b: dlg.destroy() if parent else Gtk.main_quit())
+        box.pack_end(ok_btn, False, False, 0)
+        dlg.show_all()
+        if parent is None:
+            dlg.connect("destroy", Gtk.main_quit)
+            Gtk.main()
+        return 1
+
+    title_lbl = Gtk.Label()
+    title_lbl.set_markup("<b>스마트폰 또는 원격 PC에서 연결하세요</b>")
+    box.pack_start(title_lbl, False, False, 0)
+
+    drawing = Gtk.DrawingArea()
+    drawing.set_size_request(240, 240)
+
+    def on_draw(_widget, cr) -> bool:
+        alloc = drawing.get_allocation()
+        side = min(alloc.width, alloc.height)
+        n = len(matrix)
+        border = 2
+        cell = side / (n + border * 2)
+        cr.set_source_rgb(1, 1, 1)
+        cr.rectangle(0, 0, alloc.width, alloc.height)
+        cr.fill()
+        ox = (alloc.width - side) / 2
+        oy = (alloc.height - side) / 2
+        cr.set_source_rgb(0.06, 0.09, 0.16)
+        for r in range(n):
+            for c in range(n):
+                if matrix[r][c]:
+                    cr.rectangle(ox + (c + border) * cell, oy + (r + border) * cell, cell + 0.3, cell + 0.3)
+        cr.fill()
+        return False
+
+    drawing.connect("draw", on_draw)
+    box.pack_start(drawing, True, True, 0)
+
+    code_lbl = Gtk.Label()
+    code_lbl.set_markup(f'<span size="xx-large" weight="bold">{code}</span>')
+    code_lbl.set_selectable(True)
+    box.pack_start(code_lbl, False, False, 0)
+
+    url_lbl = Gtk.Label(label=f"URL: {pair_url}\n(유효시간 5분)")
+    url_lbl.set_justify(Gtk.Justification.CENTER)
+    url_lbl.set_selectable(True)
+    url_lbl.set_line_wrap(True)
+    box.pack_start(url_lbl, False, False, 0)
+
+    close_btn = Gtk.Button(label="닫기")
+    close_btn.connect("clicked", lambda _b: dlg.destroy() if parent else Gtk.main_quit())
+    box.pack_end(close_btn, False, False, 0)
+
+    dlg.show_all()
+    if parent is None:
+        dlg.connect("destroy", Gtk.main_quit)
+        Gtk.main()
     return 0

@@ -53,6 +53,12 @@ class TestRelayClient(unittest.TestCase):
         agent._handle_message(json.dumps({"type": "command", "action": "toggle"}))
         self.assertEqual(sm.mode, Mode.REMOTE)
 
+        seen = []
+        agent.subscribe_status(lambda conn, cnt: seen.append((conn, cnt)))
+        agent._handle_message(json.dumps({"type": "clients", "count": 2}))
+        self.assertEqual(agent.connected_clients, 2)
+        self.assertEqual(seen[-1], (False, 2))
+
     @patch("away_mode.relay.urllib.request.urlopen")
     def test_request_pairing_code(self, mock_urlopen) -> None:
         resp_mock = io.BytesIO(

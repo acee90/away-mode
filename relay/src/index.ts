@@ -165,6 +165,24 @@ export class DeviceRelayDO extends DurableObject<Env> {
     }
   }
 
+  private broadcastToDevice(payload: Record<string, unknown>): void {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets("device")) {
+      try {
+        ws.send(raw);
+      } catch {
+        // ignore closed sockets
+      }
+    }
+  }
+
+  private notifyClientCount(): void {
+    this.broadcastToDevice({
+      type: "clients",
+      count: this.ctx.getWebSockets("client").length,
+    });
+  }
+
   private forwardCommandToDevice(action: string): boolean {
     const devices = this.ctx.getWebSockets("device");
     if (devices.length === 0) return false;
@@ -199,6 +217,12 @@ export class DeviceRelayDO extends DurableObject<Env> {
 
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1], ["device"]);
+      pair[1].send(
+        JSON.stringify({
+          type: "clients",
+          count: this.ctx.getWebSockets("client").length,
+        }),
+      );
       this.broadcastToClients({
         type: "state",
         deviceOnline: true,
@@ -214,6 +238,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
       }
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1], ["client"]);
+      this.notifyClientCount();
       pair[1].send(
         JSON.stringify({
           type: "state",
@@ -292,6 +317,8 @@ export class DeviceRelayDO extends DurableObject<Env> {
         deviceOnline: false,
         ...this.lastState,
       });
+    } else if (tags.includes("client")) {
+      this.notifyClientCount();
     }
   }
 }

@@ -47,6 +47,7 @@ class PowerConfig:
 class FailsafeConfig:
     enabled: bool = True
     right_click_count: int = 5
+    esc_press_count: int = 3
     time_window_sec: float = 2.5
     keyboard_shortcut_enabled: bool = True
     device_rescan_sec: float = 3.0
@@ -135,6 +136,7 @@ def save_config(cfg: Config, path: str | Path | None = None) -> Path:
         "[failsafe]\n"
         f"enabled = {_toml_bool(cfg.failsafe.enabled)}\n"
         f"right_click_count = {int(cfg.failsafe.right_click_count)}\n"
+        f"esc_press_count = {int(cfg.failsafe.esc_press_count)}\n"
         f"time_window_sec = {float(cfg.failsafe.time_window_sec)}\n"
         f"keyboard_shortcut_enabled = {_toml_bool(cfg.failsafe.keyboard_shortcut_enabled)}\n"
         f"device_rescan_sec = {float(cfg.failsafe.device_rescan_sec)}\n\n"

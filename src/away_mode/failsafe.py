@@ -63,30 +63,29 @@ def is_physical_mouse(dev: Any) -> bool:
 
 
 def is_physical_keyboard(dev: Any) -> bool:
-    """Check if an evdev device is a physical keyboard capable of Ctrl+Alt+M."""
+    """Check if an evdev device is a physical keyboard capable of ESC or Ctrl+Alt+M."""
     info = dev.info
     if not is_physical_input_device(dev.name, dev.phys, info.bustype):
         return False
     caps = dev.capabilities(verbose=False)
     keys = set(caps.get(ecodes.EV_KEY, []))
-    return (
-        ecodes.KEY_M in keys
-        and bool(keys & CTRL_CODES)
-        and bool(keys & ALT_CODES)
-    )
+    has_esc = ecodes.KEY_ESC in keys
+    has_combo = ecodes.KEY_M in keys and bool(keys & CTRL_CODES) and bool(keys & ALT_CODES)
+    return has_esc or has_combo
 
 
-class RightClickDetector:
-    """Detects N right-clicks within a sliding time window."""
+class MultiTapDetector:
+    """Detects N consecutive key/button presses within a sliding time window."""
 
-    def __init__(self, required_count: int = 5, window_sec: float = 2.5) -> None:
+    def __init__(self, target_code: int, required_count: int = 5, window_sec: float = 2.5) -> None:
+        self._target_code = target_code
         self._required_count = max(1, required_count)
         self._window_sec = window_sec
         self._timestamps: deque[float] = deque(maxlen=self._required_count)
 
     def feed(self, code: int, value: int, timestamp: float | None = None) -> bool:
-        """Feed a key event. Returns True when the failsafe threshold is met."""
-        if code != ecodes.BTN_RIGHT or value != 1:
+        """Feed a key event (value==1 press). Returns True when threshold is met."""
+        if code != self._target_code or value != 1:
             return False
         now = time.monotonic() if timestamp is None else timestamp
         self._timestamps.append(now)
@@ -95,6 +94,20 @@ class RightClickDetector:
                 self._timestamps.clear()
                 return True
         return False
+
+
+class RightClickDetector(MultiTapDetector):
+    """Detects N physical mouse right-clicks within a sliding time window."""
+
+    def __init__(self, required_count: int = 5, window_sec: float = 2.5) -> None:
+        super().__init__(ecodes.BTN_RIGHT, required_count=required_count, window_sec=window_sec)
+
+
+class EscTapDetector(MultiTapDetector):
+    """Detects N physical keyboard ESC presses within a sliding time window."""
+
+    def __init__(self, required_count: int = 3, window_sec: float = 2.5) -> None:
+        super().__init__(ecodes.KEY_ESC, required_count=required_count, window_sec=window_sec)
 
 
 class KeyboardShortcutDetector:
@@ -136,6 +149,10 @@ class FailsafeMonitor:
         self._devices: dict[str, tuple[evdev.InputDevice, str]] = {}  # path -> (device, role)
         self._right_click = RightClickDetector(
             required_count=cfg.right_click_count,
+            window_sec=cfg.time_window_sec,
+        )
+        self._esc_tap = EscTapDetector(
+            required_count=cfg.esc_press_count,
             window_sec=cfg.time_window_sec,
         )
         self._kb_detectors: dict[str, KeyboardShortcutDetector] = {}
@@ -245,6 +262,9 @@ class FailsafeMonitor:
                 logger.warning("Failsafe triggered: physical mouse right-click sequence")
                 self._on_trigger("failsafe_mouse_right_click")
             if "kb" in role or role == "keyboard":
+                if self._esc_tap.feed(event.code, event.value):
+                    logger.warning("Failsafe triggered: physical keyboard ESC sequence")
+                    self._on_trigger("failsafe_keyboard_esc")
                 kb = self._kb_detectors.get(path)
                 if kb and kb.feed(event.code, event.value):
                     logger.warning("Failsafe triggered: physical keyboard Ctrl+Alt+M")

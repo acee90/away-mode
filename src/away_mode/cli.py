@@ -71,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("gui", help="Open Settings & Control GUI window")
     pair_parser = sub.add_parser("pair", help="Generate a 6-digit pairing code & QR for client apps")
     pair_parser.add_argument("--relay", help="Cloudflare Relay URL (overrides config relay.url)")
+    pair_parser.add_argument("--gui", action="store_true", help="Show QR and pairing code in a GUI window")
     sub.add_parser("mcp", help="Run MCP stdio server for AI agents (Claude, Gemini, GPT)")
     sub.add_parser("init-config", help="Create default config.toml with a random X-Token")
     uninstall_parser = sub.add_parser("uninstall", help="Uninstall away-mode service, launchers, and desktop entry")
@@ -135,6 +136,11 @@ def main(argv: list[str] | None = None) -> int:
         return launch_gui(config_path)
 
     if args.command == "pair":
+        if args.gui:
+            from away_mode.gui import launch_pair_gui
+
+            return launch_pair_gui(config_path, relay_url=args.relay or "")
+
         from away_mode.relay import load_or_create_identity, render_qr_terminal, request_pairing_code
 
         relay_url = (args.relay or cfg.relay.url).strip()
