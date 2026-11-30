@@ -1,0 +1,53 @@
+# away-mode configuration
+# Copy to ~/.config/away-mode/config.toml
+
+[display]
+# Backend: "auto" (detects wayland/x11), "wayland" (gdctl), "x11" (xrandr), or "mock"
+backend = "auto"
+
+# Physical monitor connector name (e.g. "DP-1", "HDMI-A-1", "eDP-1")
+# Leave empty to auto-detect from active non-virtual monitors.
+physical_connector = ""
+physical_mode = ""
+
+# Virtual display connector name (e.g. "Virtual-1", "HDMI-A-2" for dummy plug, or VKMS connector)
+virtual_connector = "Virtual-1"
+virtual_mode = "1920x1080@60.000"
+
+[power]
+# Prevent system suspend & idle sleep while in REMOTE mode
+inhibit_sleep = true
+# Also adjust GNOME gsettings idle-delay/sleep-inactive-ac-type during REMOTE and restore on NORMAL
+manage_gnome_power = true
+
+[failsafe]
+enabled = true
+# Number of physical mouse right-clicks within time_window_sec to trigger NORMAL
+right_click_count = 5
+time_window_sec = 2.5
+# Keyboard shortcut failsafe on physical keyboards (Ctrl + Alt + M)
+keyboard_shortcut_enabled = true
+# Seconds between /dev/input/event* rescans for hotplugged/reconnected receivers
+device_rescan_sec = 3.0
+
+[server]
+# Bind address for the HTTP API & Webhook listener.
+# Default "127.0.0.1" for local-only, or set to your Tailscale IP (e.g. "100.x.y.z") or "0.0.0.0" with allowed_cidrs.
+host = "127.0.0.1"
+port = 8765
+# Pre-shared token for X-Token header (REQUIRED for /webhook).
+# Generate one with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+token = "CHANGE_ME_TO_A_SECURE_RANDOM_TOKEN"
+# Allowed source IP CIDRs for /webhook requests (Tailscale CGNAT + localhost + RFC1918)
+allowed_cidrs = [
+    "127.0.0.0/8",
+    "::1/128",
+    "100.64.0.0/10",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+]
+
+[tray]
+# Show status icon and On/Off toggle in Ubuntu top status bar
+enabled = true

@@ -1,0 +1,233 @@
+"""GTK 3 Settings & Control GUI for away-mode."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from pathlib import Path
+
+from away_mode.autostart import (
+    is_autostart_enabled,
+    is_service_active,
+    restart_service,
+    set_autostart_enabled,
+    start_service,
+)
+from away_mode.config import Config, default_socket_path, load_config, save_config
+from away_mode.server import send_unix_command
+
+logger = logging.getLogger(__name__)
+
+
+def launch_gui(config_path: Path) -> int:
+    """Launch the GTK 3 Settings & Control window."""
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+    except Exception as exc:
+        print(f"Cannot launch GUI (GTK 3.0 unavailable): {exc}")
+        return 1
+
+    cfg = load_config(config_path)
+    sock_path = Path(cfg.server.socket_path) if cfg.server.socket_path else default_socket_path()
+
+    win = Gtk.Window(title="Away Mode 설정")
+    win.set_default_size(480, 560)
+    win.set_border_width(14)
+    win.set_position(Gtk.WindowPosition.CENTER)
+
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    win.add(root)
+
+    # --- Section 1: Status & Quick Control ---
+    status_frame = Gtk.Frame(label=" 현재 상태 및 제어 ")
+    status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    status_box.set_border_width(10)
+    status_frame.add(status_box)
+
+    status_label = Gtk.Label(xalign=0)
+    toggle_btn = Gtk.Button(label="원격 모드 전환")
+    status_box.pack_start(status_label, True, True, 0)
+    status_box.pack_end(toggle_btn, False, False, 0)
+    root.pack_start(status_frame, False, False, 0)
+
+    def refresh_status() -> None:
+        if sock_path.exists():
+            try:
+                st = send_unix_command(sock_path, "status")
+                mode = st.get("mode", "UNKNOWN")
+                status_label.set_markup(f"데몬: <b>실행 중</b>  |  모드: <b>{mode}</b>")
+                toggle_btn.set_sensitive(True)
+                toggle_btn.set_label("NORMAL로 복귀" if mode == "REMOTE" else "REMOTE로 전환")
+                return
+            except OSError:
+                pass
+        running = is_service_active()
+        if running:
+            status_label.set_markup("데몬: <b>실행 중</b> (소켓 대기)")
+            toggle_btn.set_sensitive(False)
+        else:
+            status_label.set_markup("데몬: <b>중지됨</b>")
+            toggle_btn.set_sensitive(True)
+            toggle_btn.set_label("데몬 시작")
+
+    def on_toggle_clicked(_btn) -> None:
+        if sock_path.exists():
+            try:
+                send_unix_command(sock_path, "toggle", reason="gui")
+            except OSError as exc:
+                logger.warning("Toggle via socket failed: %s", exc)
+        else:
+            start_service()
+        refresh_status()
+
+    toggle_btn.connect("clicked", on_toggle_clicked)
+
+    # --- Section 2: Autostart & Tray ---
+    sys_frame = Gtk.Frame(label=" 시스템 및 시작 옵션 ")
+    sys_grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+    sys_grid.set_border_width(10)
+    sys_frame.add(sys_grid)
+
+    autostart_switch = Gtk.Switch(active=is_autostart_enabled(), halign=Gtk.Align.END)
+    tray_switch = Gtk.Switch(active=cfg.tray.enabled, halign=Gtk.Align.END)
+    sleep_switch = Gtk.Switch(active=cfg.power.inhibit_sleep, halign=Gtk.Align.END)
+
+    sys_grid.attach(Gtk.Label(label="컴퓨터 시작 시 자동 실행", xalign=0), 0, 0, 1, 1)
+    sys_grid.attach(autostart_switch, 1, 0, 1, 1)
+    sys_grid.attach(Gtk.Label(label="우분투 상단 상태창 아이콘 표시", xalign=0), 0, 1, 1, 1)
+    sys_grid.attach(tray_switch, 1, 1, 1, 1)
+    sys_grid.attach(Gtk.Label(label="REMOTE 모드 중 절전 방지", xalign=0), 0, 2, 1, 1)
+    sys_grid.attach(sleep_switch, 1, 2, 1, 1)
+    sys_grid.set_column_homogeneous(False)
+    root.pack_start(sys_frame, False, False, 0)
+
+    # --- Section 3: Display ---
+    disp_frame = Gtk.Frame(label=" 디스플레이 설정 ")
+    disp_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    disp_grid.set_border_width(10)
+    disp_frame.add(disp_grid)
+
+    virt_conn_entry = Gtk.Entry(text=cfg.display.virtual_connector, hexpand=True)
+    virt_mode_entry = Gtk.Entry(text=cfg.display.virtual_mode, hexpand=True)
+    phys_conn_entry = Gtk.Entry(text=cfg.display.physical_connector, hexpand=True)
+    phys_conn_entry.set_placeholder_text("비워두면 자동 감지 (예: DP-1)")
+
+    disp_grid.attach(Gtk.Label(label="가상 디스플레이", xalign=0), 0, 0, 1, 1)
+    disp_grid.attach(virt_conn_entry, 1, 0, 1, 1)
+    disp_grid.attach(Gtk.Label(label="가상 해상도/주사율", xalign=0), 0, 1, 1, 1)
+    disp_grid.attach(virt_mode_entry, 1, 1, 1, 1)
+    disp_grid.attach(Gtk.Label(label="물리 모니터 (선택)", xalign=0), 0, 2, 1, 1)
+    disp_grid.attach(phys_conn_entry, 1, 2, 1, 1)
+    root.pack_start(disp_frame, False, False, 0)
+
+    # --- Section 4: Failsafe ---
+    fs_frame = Gtk.Frame(label=" 물리 입력 비상 복구 (Failsafe) ")
+    fs_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    fs_grid.set_border_width(10)
+    fs_frame.add(fs_grid)
+
+    fs_enabled_switch = Gtk.Switch(active=cfg.failsafe.enabled, halign=Gtk.Align.END)
+    fs_kb_switch = Gtk.Switch(active=cfg.failsafe.keyboard_shortcut_enabled, halign=Gtk.Align.END)
+    fs_clicks_spin = Gtk.SpinButton.new_with_range(2, 20, 1)
+    fs_clicks_spin.set_value(cfg.failsafe.right_click_count)
+    fs_window_spin = Gtk.SpinButton.new_with_range(0.5, 10.0, 0.5)
+    fs_window_spin.set_digits(1)
+    fs_window_spin.set_value(cfg.failsafe.time_window_sec)
+
+    fs_grid.attach(Gtk.Label(label="비상 복구 감시 활성화", xalign=0), 0, 0, 1, 1)
+    fs_grid.attach(fs_enabled_switch, 1, 0, 1, 1)
+    fs_grid.attach(Gtk.Label(label="마우스 우클릭 횟수", xalign=0), 0, 1, 1, 1)
+    fs_grid.attach(fs_clicks_spin, 1, 1, 1, 1)
+    fs_grid.attach(Gtk.Label(label="감지 시간 창 (초)", xalign=0), 0, 2, 1, 1)
+    fs_grid.attach(fs_window_spin, 1, 2, 1, 1)
+    fs_grid.attach(Gtk.Label(label="키보드 단축키 (Ctrl+Alt+M)", xalign=0), 0, 3, 1, 1)
+    fs_grid.attach(fs_kb_switch, 1, 3, 1, 1)
+    root.pack_start(fs_frame, False, False, 0)
+
+    # --- Section 5: Webhook ---
+    srv_frame = Gtk.Frame(label=" Webhook / 원격 API ")
+    srv_grid = Gtk.Grid(column_spacing=10, row_spacing=8)
+    srv_grid.set_border_width(10)
+    srv_frame.add(srv_grid)
+
+    host_entry = Gtk.Entry(text=cfg.server.host, hexpand=True)
+    port_spin = Gtk.SpinButton.new_with_range(1024, 65535, 1)
+    port_spin.set_value(cfg.server.port)
+    token_entry = Gtk.Entry(text=cfg.server.token, hexpand=True)
+    token_entry.set_visibility(False)
+    regen_btn = Gtk.Button(label="토큰 재발급")
+
+    def on_regen_token(_btn) -> None:
+        token_entry.set_text(secrets.token_urlsafe(32))
+        token_entry.set_visibility(True)
+
+    regen_btn.connect("clicked", on_regen_token)
+
+    token_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    token_row.pack_start(token_entry, True, True, 0)
+    token_row.pack_end(regen_btn, False, False, 0)
+
+    srv_grid.attach(Gtk.Label(label="바인드 IP", xalign=0), 0, 0, 1, 1)
+    srv_grid.attach(host_entry, 1, 0, 1, 1)
+    srv_grid.attach(Gtk.Label(label="포트", xalign=0), 0, 1, 1, 1)
+    srv_grid.attach(port_spin, 1, 1, 1, 1)
+    srv_grid.attach(Gtk.Label(label="X-Token", xalign=0), 0, 2, 1, 1)
+    srv_grid.attach(token_row, 1, 2, 1, 1)
+    root.pack_start(srv_frame, False, False, 0)
+
+    # --- Bottom Buttons & Feedback ---
+    msg_label = Gtk.Label(xalign=0)
+    btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    save_btn = Gtk.Button(label="설정 저장 및 적용")
+    save_btn.get_style_context().add_class("suggested-action")
+    close_btn = Gtk.Button(label="닫기")
+    close_btn.connect("clicked", lambda _b: Gtk.main_quit())
+
+    def on_save_clicked(_btn) -> None:
+        new_cfg = Config(
+            display=cfg.display,
+            power=cfg.power,
+            failsafe=cfg.failsafe,
+            server=cfg.server,
+            tray=cfg.tray,
+        )
+        new_cfg.display.virtual_connector = virt_conn_entry.get_text().strip() or "Virtual-1"
+        new_cfg.display.virtual_mode = virt_mode_entry.get_text().strip() or "1920x1080@60.000"
+        new_cfg.display.physical_connector = phys_conn_entry.get_text().strip()
+        new_cfg.power.inhibit_sleep = sleep_switch.get_active()
+        new_cfg.failsafe.enabled = fs_enabled_switch.get_active()
+        new_cfg.failsafe.right_click_count = int(fs_clicks_spin.get_value())
+        new_cfg.failsafe.time_window_sec = float(fs_window_spin.get_value())
+        new_cfg.failsafe.keyboard_shortcut_enabled = fs_kb_switch.get_active()
+        new_cfg.server.host = host_entry.get_text().strip() or "127.0.0.1"
+        new_cfg.server.port = int(port_spin.get_value())
+        new_cfg.server.token = token_entry.get_text().strip()
+        new_cfg.tray.enabled = tray_switch.get_active()
+
+        save_config(new_cfg, config_path)
+        ok_auto, auto_msg = set_autostart_enabled(autostart_switch.get_active())
+        if is_service_active():
+            ok_rst, rst_msg = restart_service()
+            status_note = "저장 및 데몬 재시작 완료" if ok_rst else f"저장됨 (재시작 실패: {rst_msg})"
+        else:
+            status_note = "저장 완료"
+
+        if not ok_auto:
+            status_note += f" / 자동시작 설정 오류: {auto_msg}"
+        msg_label.set_text(status_note)
+        refresh_status()
+
+    save_btn.connect("clicked", on_save_clicked)
+    btn_row.pack_start(msg_label, True, True, 0)
+    btn_row.pack_end(save_btn, False, False, 0)
+    btn_row.pack_end(close_btn, False, False, 0)
+    root.pack_end(btn_row, False, False, 0)
+
+    refresh_status()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+    return 0

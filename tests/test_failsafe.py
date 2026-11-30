@@ -1,0 +1,53 @@
+import unittest
+
+from evdev import ecodes
+
+from away_mode.failsafe import (
+    BUS_VIRTUAL,
+    KeyboardShortcutDetector,
+    RightClickDetector,
+    is_physical_input_device,
+)
+
+
+class TestFailsafe(unittest.TestCase):
+    def test_physical_device_filtering(self) -> None:
+        # Real USB mouse
+        self.assertTrue(is_physical_input_device("Logitech G Pro", "usb-0000:00:14.0-1/input0", 0x03))
+        # Real Bluetooth mouse
+        self.assertTrue(is_physical_input_device("MX Master 3", "aa:bb:cc:dd:ee:ff", 0x05))
+        # Virtual bus
+        self.assertFalse(is_physical_input_device("Some Mouse", "usb-1", BUS_VIRTUAL))
+        # Virtual name markers
+        self.assertFalse(is_physical_input_device("RustDesk Virtual Mouse", "usb-1", 0x03))
+        self.assertFalse(is_physical_input_device("Sunshine passthrough", "usb-1", 0x03))
+        self.assertFalse(is_physical_input_device("ydotoold virtual device", "usb-1", 0x03))
+        # Empty phys (typical for uinput)
+        self.assertFalse(is_physical_input_device("Generic Mouse", "", 0x03))
+
+    def test_right_click_detector_triggers_within_window(self) -> None:
+        det = RightClickDetector(required_count=5, window_sec=2.5)
+        for i in range(4):
+            self.assertFalse(det.feed(ecodes.BTN_RIGHT, 1, timestamp=10.0 + i * 0.4))
+            # Release events should be ignored
+            self.assertFalse(det.feed(ecodes.BTN_RIGHT, 0, timestamp=10.0 + i * 0.4 + 0.05))
+        # 5th press at 11.6s (1.6s <= 2.5s)
+        self.assertTrue(det.feed(ecodes.BTN_RIGHT, 1, timestamp=11.6))
+
+    def test_right_click_detector_does_not_trigger_outside_window(self) -> None:
+        det = RightClickDetector(required_count=5, window_sec=2.5)
+        timestamps = [1.0, 2.0, 3.0, 4.0, 5.0]
+        results = [det.feed(ecodes.BTN_RIGHT, 1, timestamp=t) for t in timestamps]
+        self.assertFalse(any(results))
+
+    def test_keyboard_shortcut_ctrl_alt_m(self) -> None:
+        kb = KeyboardShortcutDetector()
+        self.assertFalse(kb.feed(ecodes.KEY_LEFTCTRL, 1))
+        self.assertFalse(kb.feed(ecodes.KEY_M, 1))  # Missing Alt
+        self.assertFalse(kb.feed(ecodes.KEY_M, 0))
+        self.assertFalse(kb.feed(ecodes.KEY_LEFTALT, 1))
+        self.assertTrue(kb.feed(ecodes.KEY_M, 1))  # Ctrl + Alt + M
+
+
+if __name__ == "__main__":
+    unittest.main()

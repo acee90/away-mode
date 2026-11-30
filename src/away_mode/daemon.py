@@ -1,0 +1,86 @@
+"""Main daemon orchestrating state machine, failsafe monitor, and HTTP server."""
+
+from __future__ import annotations
+
+import logging
+import signal
+import threading
+
+from pathlib import Path
+
+from away_mode.config import Config, default_socket_path
+from away_mode.display import create_display_backend
+from away_mode.failsafe import FailsafeMonitor
+from away_mode.power import PowerManager
+from away_mode.server import UnixControlServer, WebhookServer
+from away_mode.state import Mode, StateManager
+from away_mode.tray import TrayIndicator
+
+logger = logging.getLogger(__name__)
+
+
+class AwayModeDaemon:
+    """Coordinates display, power, failsafe input monitor, and webhook server."""
+
+    def __init__(self, cfg: Config) -> None:
+        self._cfg = cfg
+        self._display = create_display_backend(cfg.display)
+        self._power = PowerManager(cfg.power)
+        # Reboot/startup initialization policy: always start in NORMAL mode
+        self._state = StateManager(
+            display=self._display,
+            power=self._power,
+            initial_mode=Mode.NORMAL,
+        )
+        self._failsafe = FailsafeMonitor(
+            cfg=cfg.failsafe,
+            on_trigger=self._handle_failsafe_trigger,
+        )
+        sock_path = Path(cfg.server.socket_path) if cfg.server.socket_path else default_socket_path()
+        self._unix_server = UnixControlServer(socket_path=sock_path, state_manager=self._state)
+        self._server = WebhookServer(cfg=cfg.server, state_manager=self._state)
+        self._tray = TrayIndicator(cfg=cfg.tray, state_manager=self._state)
+        self._stop_event = threading.Event()
+
+    def _handle_failsafe_trigger(self, reason: str) -> None:
+        try:
+            self._state.set_mode(Mode.NORMAL, reason=reason)
+        except Exception:
+            logger.exception("Failed to transition to NORMAL on failsafe trigger (%s)", reason)
+
+    def start(self) -> None:
+        logger.info("Starting away-mode daemon (initial mode: %s)", self._state.mode.value)
+        self._unix_server.start()
+        self._server.start()
+        self._failsafe.start()
+        self._tray.start()
+
+    def stop(self) -> None:
+        logger.info("Stopping away-mode daemon")
+        self._tray.stop()
+        self._failsafe.stop()
+        self._server.stop()
+        self._unix_server.stop()
+        try:
+            if self._state.mode == Mode.REMOTE:
+                self._state.set_mode(Mode.NORMAL, reason="daemon_shutdown")
+            else:
+                self._power.cleanup()
+        except Exception:
+            logger.exception("Error restoring NORMAL mode during shutdown")
+        self._stop_event.set()
+
+    def run_forever(self) -> None:
+        def _on_signal(signum: int, _frame) -> None:
+            logger.info("Received signal %s", signum)
+            self._stop_event.set()
+
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+
+        self.start()
+        try:
+            while not self._stop_event.is_set():
+                self._stop_event.wait(timeout=1.0)
+        finally:
+            self.stop()

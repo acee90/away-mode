@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Away Mode
+GenericName=Remote Control & Monitor Settings
+Comment=우분투 원격 제어 모드 및 모니터 제어 설정
+Exec=away-mode gui
+Icon=preferences-desktop-remote-desktop
+Terminal=false
+Categories=Settings;System;Utility;
+Keywords=remote;monitor;display;away;rustdesk;sunshine;
+StartupNotify=true
