@@ -113,7 +113,7 @@ class AwayModeClient:
             url = f"{base}/state?state={action}"
             method = "POST"
 
-        headers = {}
+        headers = {"User-Agent": "away-mode-client/0.1.0"}
         if self._cfg.token:
             headers["X-Token"] = self._cfg.token
         req = urllib.request.Request(url, method=method, headers=headers)

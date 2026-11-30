@@ -64,7 +64,10 @@ def request_pairing_code(relay_url: str, identity: DeviceIdentity) -> dict[str, 
         url,
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "away-mode/0.1.0",
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
