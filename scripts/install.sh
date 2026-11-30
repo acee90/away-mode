@@ -148,14 +148,10 @@ if [ ! -e /usr/local/bin/away-mode ] && [ -w /usr/local/bin ]; then
   ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode
 fi
 
-echo "[6/6] Applying system permissions & optional packages..."
+echo "[6/6] Applying input device permissions & CLI symlinks..."
 NEED_INPUT=0
 if ! id -nG "${USER}" | tr ' ' '\n' | grep -qx "input" || [ ! -f /etc/udev/rules.d/99-away-mode-input.rules ]; then
   NEED_INPUT=1
-fi
-NEED_TRAY=0
-if ! python3 -c "import gi; gi.require_version('AyatanaAppIndicator3', '0.1')" 2>/dev/null || ! command -v qrencode >/dev/null 2>&1; then
-  NEED_TRAY=1
 fi
 NEED_SYMLINK=0
 if [ ! -e /usr/local/bin/away-mode ]; then
@@ -174,11 +170,7 @@ run_sudo() {
   fi
 }
 
-if [ "${NEED_TRAY}" -eq 1 ] || [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ]; then
-  if [ "${NEED_TRAY}" -eq 1 ]; then
-    run_sudo apt-get update -qq || true
-    run_sudo apt-get install -y gir1.2-ayatanaappindicator3-0.1 qrencode || true
-  fi
+if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ]; then
   if [ "${NEED_INPUT}" -eq 1 ]; then
     run_sudo usermod -aG input "${USER}" || true
     run_sudo cp "${REPO_DIR}/systemd/99-away-mode-input.rules" /etc/udev/rules.d/99-away-mode-input.rules || true

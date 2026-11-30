@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from away_mode.display import MockDisplayBackend
 from away_mode.power import MockPowerManager
+from away_mode.qr import encode_qr_matrix, render_qr_ansi
 from away_mode.relay import (
     DeviceIdentity,
     RelayAgent,
@@ -63,6 +64,14 @@ class TestRelayClient(unittest.TestCase):
 
         res = request_pairing_code("https://r.dev", DeviceIdentity("dev1", "sec1"))
         self.assertEqual(res["code"], "482-910")
+
+    def test_builtin_qr_generator(self) -> None:
+        url = "https://away-mode-relay.outshinelee.workers.dev/?code=482-910"
+        matrix = encode_qr_matrix(url)
+        self.assertEqual(len(matrix), len(matrix[0]))
+        self.assertGreaterEqual(len(matrix), 29)
+        rendered = render_qr_ansi(url)
+        self.assertIn("█", rendered)
 
 
 if __name__ == "__main__":

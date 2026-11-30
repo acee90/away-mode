@@ -77,13 +77,18 @@ def request_pairing_code(relay_url: str, identity: DeviceIdentity) -> dict[str, 
 
 
 def render_qr_terminal(text: str) -> str | None:
-    """Render a terminal QR code if `qrencode` is available."""
-    if not shutil.which("qrencode"):
+    """Render a terminal QR code using built-in pure-Python encoder (with qrencode fallback)."""
+    try:
+        from away_mode.qr import render_qr_ansi
+
+        return render_qr_ansi(text)
+    except Exception:
+        if not shutil.which("qrencode"):
+            return None
+        proc = subprocess.run(["qrencode", "-t", "ANSIUTF8", text], capture_output=True, text=True, check=False)
+        if proc.returncode == 0:
+            return proc.stdout
         return None
-    proc = subprocess.run(["qrencode", "-t", "ANSIUTF8", text], capture_output=True, text=True, check=False)
-    if proc.returncode == 0:
-        return proc.stdout
-    return None
 
 
 def _build_ws_frame(opcode: int, payload: bytes) -> bytes:
