@@ -309,6 +309,16 @@ export default {
     if (url.pathname === "/icon.svg") {
       return new Response(PWA_ICON_SVG, { headers: { "Content-Type": "image/svg+xml" } });
     }
+    if (url.pathname === "/install.sh") {
+      const script = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        `export AWAY_MODE_RELAY_URL="\${AWAY_MODE_RELAY_URL:-${url.origin}}"`,
+        'curl -fsSL "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/install.sh" | bash',
+        "",
+      ].join("\n");
+      return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
 
     if (url.pathname === "/api/pair/init" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as {

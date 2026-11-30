@@ -1,52 +1,119 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_URL="${AWAY_MODE_REPO_URL:-https://github.com/acee90/away-mode.git}"
+INSTALL_BASE="${HOME}/.local/share/away-mode"
+VENV_DIR="${INSTALL_BASE}/venv"
+BIN_DIR="${HOME}/.local/bin"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
+APP_DIR="${HOME}/.local/share/applications"
+CONFIG_PATH="${HOME}/.config/away-mode/config.toml"
 
-echo "[1/4] Installing away-mode package..."
-python3 -m pip install --user --break-system-packages -e "${REPO_DIR}" 2>/dev/null \
-  || python3 -m pip install --user -e "${REPO_DIR}"
+# Detect whether running from a local git checkout or piped via curl | bash
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  CANDIDATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  if [ -f "${CANDIDATE}/pyproject.toml" ]; then
+    SCRIPT_DIR="${CANDIDATE}"
+  fi
+fi
 
-echo "[2/4] Initializing configuration..."
-"${HOME}/.local/bin/away-mode" init-config
+if [ -n "${SCRIPT_DIR}" ]; then
+  REPO_DIR="${SCRIPT_DIR}"
+  echo "[1/6] Using local repository at ${REPO_DIR}"
+else
+  REPO_DIR="${INSTALL_BASE}/repo"
+  echo "[1/6] Fetching away-mode from ${REPO_URL}..."
+  mkdir -p "${INSTALL_BASE}"
+  if ! command -v git >/dev/null 2>&1; then
+    echo "Error: git is required. Install with: sudo apt-get install -y git" >&2
+    exit 1
+  fi
+  if [ -d "${REPO_DIR}/.git" ]; then
+    git -C "${REPO_DIR}" pull --ff-only
+  else
+    rm -rf "${REPO_DIR}"
+    git clone --depth 1 "${REPO_URL}" "${REPO_DIR}"
+  fi
+fi
 
-echo "[3/5] Installing systemd --user service..."
+echo "[2/6] Installing away-mode into ${VENV_DIR}..."
+python3 -m venv --system-site-packages "${VENV_DIR}"
+"${VENV_DIR}/bin/pip" install --quiet --upgrade pip
+"${VENV_DIR}/bin/pip" install --quiet -e "${REPO_DIR}"
+
+mkdir -p "${BIN_DIR}"
+ln -sf "${VENV_DIR}/bin/away-mode" "${BIN_DIR}/away-mode"
+ln -sf "${VENV_DIR}/bin/away-mode-mcp" "${BIN_DIR}/away-mode-mcp"
+
+echo "[3/6] Initializing configuration..."
+"${BIN_DIR}/away-mode" init-config
+if [ -n "${AWAY_MODE_RELAY_URL:-}" ] && [ -f "${CONFIG_PATH}" ]; then
+  python3 - "${CONFIG_PATH}" "${AWAY_MODE_RELAY_URL}" <<'PYEOF'
+import sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+relay_url = sys.argv[2].strip()
+text = cfg_path.read_text(encoding="utf-8")
+if "[relay]" in text:
+    lines = text.splitlines()
+    out = []
+    in_relay = False
+    replaced = False
+    for line in lines:
+        if line.strip().startswith("["):
+            in_relay = line.strip() == "[relay]"
+        if in_relay and line.strip().startswith("url"):
+            out.append(f'url = "{relay_url}"')
+            replaced = True
+        else:
+            out.append(line)
+    if not replaced:
+        out.append(f'url = "{relay_url}"')
+    cfg_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+else:
+    cfg_path.write_text(text.rstrip() + f'\n\n[relay]\nurl = "{relay_url}"\n', encoding="utf-8")
+PYEOF
+  echo "Configured relay URL: ${AWAY_MODE_RELAY_URL}"
+fi
+
+echo "[4/6] Installing systemd --user service..."
 mkdir -p "${SYSTEMD_USER_DIR}"
 cp "${REPO_DIR}/systemd/away-mode.service" "${SYSTEMD_USER_DIR}/away-mode.service"
 systemctl --user daemon-reload
 systemctl --user enable --now away-mode.service
 
-echo "[4/5] Installing desktop application entry..."
-APP_DIR="${HOME}/.local/share/applications"
+echo "[5/6] Installing desktop application entry..."
 mkdir -p "${APP_DIR}"
-sed "s|^Exec=.*|Exec=${HOME}/.local/bin/away-mode gui|" "${REPO_DIR}/desktop/away-mode.desktop" > "${APP_DIR}/away-mode.desktop"
+sed "s|^Exec=.*|Exec=${BIN_DIR}/away-mode gui|" "${REPO_DIR}/desktop/away-mode.desktop" > "${APP_DIR}/away-mode.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APP_DIR}" || true
 
-if [ ! -e /usr/local/bin/away-mode ]; then
-  if [ -w /usr/local/bin ]; then
-    ln -sf "${HOME}/.local/bin/away-mode" /usr/local/bin/away-mode
-  else
-    echo "NOTE: For non-interactive SSH commands (e.g. 'ssh host away-mode on'), link the CLI to /usr/local/bin:"
-    echo "  sudo ln -sf \"${HOME}/.local/bin/away-mode\" /usr/local/bin/away-mode"
+if [ ! -e /usr/local/bin/away-mode ] && [ -w /usr/local/bin ]; then
+  ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode
+fi
+
+echo "[6/6] Checking optional system permissions & packages..."
+NEED_INPUT=0
+if ! id -nG "${USER}" | tr ' ' '\n' | grep -qx "input"; then
+  NEED_INPUT=1
+fi
+NEED_TRAY=0
+if ! python3 -c "import gi; gi.require_version('AyatanaAppIndicator3', '0.1')" 2>/dev/null; then
+  NEED_TRAY=1
+fi
+
+echo ""
+echo "away-mode installed successfully!"
+echo "Service status: systemctl --user status away-mode.service"
+if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_TRAY}" -eq 1 ]; then
+  echo ""
+  echo "Recommended 1-time system setup (copy & run):"
+  if [ "${NEED_TRAY}" -eq 1 ]; then
+    echo "  sudo apt-get install -y gir1.2-ayatanaappindicator3-0.1 qrencode"
+  fi
+  if [ "${NEED_INPUT}" -eq 1 ]; then
+    echo "  sudo usermod -aG input ${USER} && sudo cp \"${REPO_DIR}/systemd/99-away-mode-input.rules\" /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
+    echo "  (Log out and log back in for 'input' group permissions to take effect)"
   fi
 fi
-
-echo "[5/5] Checking input group membership for physical failsafe..."
-if ! id -nG "${USER}" | tr ' ' '\n' | grep -qx "input"; then
-  echo ""
-  echo "NOTE: User '${USER}' is not in the 'input' group."
-  echo "To enable physical mouse/keyboard failsafe detection, run:"
-  echo "  sudo usermod -aG input ${USER}"
-  echo "  sudo cp \"${REPO_DIR}/systemd/99-away-mode-input.rules\" /etc/udev/rules.d/"
-  echo "  sudo udevadm control --reload-rules && sudo udevadm trigger"
-  echo "Then log out and log back in."
-fi
-
-if ! python3 -c "import gi; gi.require_version('AyatanaAppIndicator3', '0.1')" 2>/dev/null; then
-  echo ""
-  echo "NOTE: For the Ubuntu top status bar icon & toggle menu, install Ayatana AppIndicator:"
-  echo "  sudo apt-get install -y gir1.2-ayatanaappindicator3-0.1"
-fi
-
-echo "Done! Check status with: systemctl --user status away-mode.service"

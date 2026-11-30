@@ -22,10 +22,13 @@ Ubuntu Desktop 원격 제어 모드 전환(`NORMAL` ↔ `REMOTE`), 절전 방지
 
 ## 설치 및 실행
 
+한 줄 명령어로 우분투 서버(`away-mode`)를 바로 설치할 수 있습니다:
+
 ```bash
-chmod +x scripts/install.sh
-./scripts/install.sh
+curl -fsSL https://away-mode-relay.outshinelee.workers.dev/install.sh | bash
 ```
+
+*(직접 클론해서 설치하려면 `./scripts/install.sh`를 실행하세요.)*
 
 물리 입력 장치(`/dev/input/event*`) 감지를 위해 `input` 그룹 권한이 필요합니다:
 
