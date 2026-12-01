@@ -133,12 +133,31 @@ Set-ItemProperty -Path $RunKey -Name "AwayMode" -Value "wscript.exe `"$VbsPath`"
 Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%away_mode.cli daemon%'" -ErrorAction SilentlyContinue | ForEach-Object {
     Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
 }
-Start-Process -FilePath "wscript.exe" -ArgumentList "`"$VbsPath`""
+$env:PYTHONPATH = $SrcPath
+Start-Process -FilePath $PythonwExe -ArgumentList "-m", "away_mode.cli", "daemon" -WorkingDirectory $RepoDir -WindowStyle Hidden
+
+Start-Sleep -Seconds 2
+$DaemonReady = $false
+try {
+    $null = Invoke-RestMethod -Uri "http://127.0.0.1:8765/status" -TimeoutSec 2
+    $DaemonReady = $true
+} catch {
+    $DaemonReady = $false
+}
 
 $HasVirtual = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Virtual|Parsec|Idd|VDD|SudoMaker" }
 Write-Host ""
-Write-Host "away-mode installed and running!" -ForegroundColor Green
-Write-Host "Pair device : away-mode pair"
+if ($DaemonReady) {
+    Write-Host "away-mode installed and running!" -ForegroundColor Green
+    Write-Host "Pair device : away-mode pair"
+} else {
+    Write-Host "away-mode installed, but daemon did not respond on 127.0.0.1:8765." -ForegroundColor Yellow
+    $LogFile = Join-Path $InstallBase "daemon.log"
+    if (Test-Path $LogFile) {
+        Write-Host "Last lines of $LogFile :" -ForegroundColor Yellow
+        Get-Content $LogFile -Tail 15
+    }
+}
 if (-not $HasVirtual) {
     Write-Host ""
     Write-Host "NOTE: No virtual display driver detected; using built-in Windows monitor power-off (SC_MONITORPOWER)." -ForegroundColor Yellow

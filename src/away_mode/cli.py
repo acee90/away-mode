@@ -13,11 +13,19 @@ from away_mode.client import AwayModeClient, ClientConfig, ClientError
 from away_mode.config import DEFAULT_CONFIG_PATH, Config, default_socket_path, load_config
 
 
-def _setup_logging(verbose: bool) -> None:
+def _setup_logging(verbose: bool, log_to_file: bool = False) -> None:
     level = logging.DEBUG if verbose else logging.INFO
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if log_to_file and sys.platform == "win32":
+        import os
+
+        log_dir = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "away-mode"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(log_dir / "daemon.log", encoding="utf-8"))
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
     )
 
 
@@ -98,7 +106,7 @@ def _build_client(args: argparse.Namespace, cfg: Config) -> AwayModeClient:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    _setup_logging(args.verbose)
+    _setup_logging(args.verbose, log_to_file=(args.command == "daemon"))
 
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
     if args.command == "init-config":
@@ -137,8 +145,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "daemon":
         from away_mode.daemon import AwayModeDaemon
 
-        daemon = AwayModeDaemon(cfg)
-        daemon.run_forever()
+        try:
+            daemon = AwayModeDaemon(cfg)
+            daemon.run_forever()
+        except Exception:
+            logging.getLogger(__name__).exception("Daemon crashed")
+            return 1
         return 0
 
     if args.command == "gui":
