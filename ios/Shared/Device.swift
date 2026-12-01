@@ -1,25 +1,95 @@
 import Foundation
 
-enum PCMode: String, Codable {
-    case normal = "NORMAL"
-    case remote = "REMOTE"
+enum MonitorPower: String, Codable {
+    case on = "NORMAL"
+    case off = "REMOTE"
+
+    var label: String { self == .on ? "모니터 ON" : "모니터 OFF" }
 }
 
 enum PCCommand: String, Codable {
-    case on, off
+    // The relay's on/off values refer to Away Mode, the inverse of monitor power.
+    case turnMonitorOn = "off"
+    case turnMonitorOff = "on"
 
-    var mode: PCMode { self == .on ? .remote : .normal }
+    var mode: MonitorPower { self == .turnMonitorOn ? .on : .off }
+    var title: String { self == .turnMonitorOn ? "모니터 켜기" : "모니터 끄기" }
 }
 
 struct DeviceState: Decodable, Equatable {
     let deviceOnline: Bool
-    let mode: PCMode
+    let mode: MonitorPower
     let lastReason: String
     let lastChangedAt: String
+    var usage: MonitorUsage? = nil
+
+    // A relay with no PC report yet serves NORMAL, "unknown" and an empty timestamp.
+    var hasReport: Bool { !(mode == .on && lastReason == "unknown" && lastChangedAt.isEmpty) }
 
     var changedDate: Date? {
         (try? Date(lastChangedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
             ?? (try? Date(lastChangedAt, strategy: .iso8601))
+    }
+
+    func offSession(at date: Date) -> MonitorOffSession? {
+        guard deviceOnline, mode == .off, let start = changedDate, start <= date else { return nil }
+        return MonitorOffSession(seconds: date.timeIntervalSince(start))
+    }
+
+    var changeSource: String? {
+        switch lastReason {
+        case "boot_init": return "PC 서비스 시작"
+        case "daemon_shutdown": return "PC 서비스 종료"
+        case "gui", "tray": return "PC에서 변경"
+        case "relay": return "원격 요청"
+        case "webhook", "api": return "외부 앱 요청"
+        case "client", "cli", "cli_ssh", "manual", "toggle": return "수동 조작"
+        case "failsafe_mouse_right_click": return "마우스 우클릭으로 복구"
+        case "failsafe_keyboard_esc", "failsafe_keyboard_shortcut": return "키보드로 복구"
+        case "", "unknown", "sync": return nil
+        default: return lastReason
+        }
+    }
+}
+
+struct MonitorOffSession {
+    static let watts = 30
+    static let wonPerKWh = 200
+    let seconds: TimeInterval
+
+    var kilowattHours: Double { seconds / 3600 * Double(Self.watts) / 1000 }
+    var won: Double { kilowattHours * Double(Self.wonPerKWh) }
+
+    var durationText: String {
+        Duration.seconds(seconds.rounded(.down)).formatted(.units(
+            allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2,
+            fractionalPart: .hide(rounded: .down)
+        ).locale(Locale(identifier: "ko_KR")))
+    }
+
+    var clockText: String {
+        let total = Int(max(0, seconds))
+        return String(format: "%02d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
+    }
+
+    var hoursAndMinutesText: String {
+        if seconds <= 0 { return "0분" }
+        if seconds < 60 { return "1분 미만" }
+        return Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .wide,
+            fractionalPart: .hide(rounded: .down)).locale(Locale(identifier: "ko_KR")))
+    }
+
+    var energyText: String {
+        let wattHours = kilowattHours * 1000
+        if seconds == 0 { return "0 Wh" }
+        if wattHours < 1 { return "1 Wh 미만" }
+        if kilowattHours < 1 { return "\(Int(wattHours)) Wh" }
+        return "\(kilowattHours.formatted(.number.precision(.fractionLength(0...2)))) kWh"
+    }
+
+    var costText: String {
+        if seconds == 0 { return "0원" }
+        return won < 1 ? "1원 미만" : "\(Int(won.rounded()).formatted())원"
     }
 }
 
@@ -48,8 +118,8 @@ struct GeofenceConfig: Codable, Equatable {
     func command(for event: HomeEvent) -> PCCommand? {
         guard enabled, center != nil else { return nil }
         switch event {
-        case .exit: return onExit ? .on : nil
-        case .entry: return onEntry ? .off : nil
+        case .exit: return onExit ? .turnMonitorOff : nil
+        case .entry: return onEntry ? .turnMonitorOn : nil
         }
     }
 }

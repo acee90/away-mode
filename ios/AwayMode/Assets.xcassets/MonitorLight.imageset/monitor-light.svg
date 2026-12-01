@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="132" viewBox="0 0 240 132">
+  <defs>
+    <linearGradient id="sky" x2=".84" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#B4F5F1"/><stop offset="1" stop-color="#62CBDA"/>
+    </linearGradient>
+    <clipPath id="display">
+      <rect x="44" y="14" width="152" height="72" rx="3"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#display)">
+    <path d="M40 10h160v80H40z" fill="url(#sky)"/>
+    <circle cx="151" cy="37" r="9" fill="#F3F8CC"/>
+    <path d="M44 60q27 6 48-5t47-1q25 9 58-13v49H44z" fill="#45AABA"/>
+    <path d="M44 75q28 0 52-9t47-3q23 4 54-4v30H44z" fill="#247F94"/>
+    <path d="M44 88q42 2 73-10t80-7v19H44z" fill="#246575"/>
+  </g>
+  <circle cx="188" cy="91" r="3.4" fill="#A5FBDC" opacity=".38"/>
+  <circle cx="188" cy="91" r="1.6" fill="#EBFFCA"/>
+</svg>

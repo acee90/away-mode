@@ -74,8 +74,8 @@ export const PWA_HTML = `<!DOCTYPE html>
         <div id="modeVal" class="mode-val">--</div>
         <div id="modeDesc" class="mode-desc">상태를 불러오는 중...</div>
       </div>
-      <button id="onBtn" class="btn btn-remote">REMOTE 켜기 (모니터 OFF)</button>
-      <button id="offBtn" class="btn btn-normal">NORMAL 복귀 (모니터 ON)</button>
+      <button id="monitorOffBtn" class="btn btn-remote" disabled>모니터 끄기</button>
+      <button id="monitorOnBtn" class="btn btn-normal" disabled>모니터 켜기</button>
       <button id="unpairBtn" class="btn btn-ghost">연결 해제</button>
     </div>
   </div>
@@ -91,8 +91,8 @@ export const PWA_HTML = `<!DOCTYPE html>
     const connText = document.getElementById("connText");
     const modeVal = document.getElementById("modeVal");
     const modeDesc = document.getElementById("modeDesc");
-    const onBtn = document.getElementById("onBtn");
-    const offBtn = document.getElementById("offBtn");
+    const monitorOffBtn = document.getElementById("monitorOffBtn");
+    const monitorOnBtn = document.getElementById("monitorOnBtn");
     const unpairBtn = document.getElementById("unpairBtn");
 
     let ws = null;
@@ -126,19 +126,21 @@ export const PWA_HTML = `<!DOCTYPE html>
     function updateUI(state) {
       const online = Boolean(state.deviceOnline);
       connDot.className = "dot " + (online ? "online" : "offline");
-      connText.textContent = online ? "우분투 PC 온라인" : "우분투 PC 오프라인";
-      onBtn.disabled = !online;
-      offBtn.disabled = !online;
-
-      const mode = state.mode || "UNKNOWN";
-      modeVal.textContent = mode;
+      connText.textContent = online ? "PC 온라인" : "PC 오프라인 · 마지막 상태";
+      const awaitingFirstReport = state.mode === "NORMAL" && state.lastReason === "unknown" && !state.lastChangedAt;
+      const mode = awaitingFirstReport ? null : state.mode;
+      monitorOffBtn.disabled = !online || mode !== "NORMAL";
+      monitorOnBtn.disabled = !online || mode !== "REMOTE";
       if (mode === "REMOTE") {
+        modeVal.textContent = "모니터 OFF";
         modeVal.style.color = "var(--accent)";
-        modeDesc.textContent = "가상 모니터 활성 · 물리 모니터 OFF · 절전 방지";
+        modeDesc.textContent = "가상 화면 사용";
       } else if (mode === "NORMAL") {
+        modeVal.textContent = "모니터 ON";
         modeVal.style.color = "var(--ok)";
-        modeDesc.textContent = "물리 모니터 활성 · 기본 절전 정책";
+        modeDesc.textContent = "PC 모니터 사용";
       } else {
+        modeVal.textContent = online ? "상태 확인 중" : "받은 상태 없음";
         modeVal.style.color = "var(--muted)";
         modeDesc.textContent = "상태 동기화 대기 중";
       }
@@ -158,6 +160,8 @@ export const PWA_HTML = `<!DOCTYPE html>
       ws.onclose = () => {
         connDot.className = "dot offline";
         connText.textContent = "릴레이 재연결 중...";
+        monitorOffBtn.disabled = true;
+        monitorOnBtn.disabled = true;
         setTimeout(() => { if (pairing) connectWS(); }, 2500);
       };
     }
@@ -176,8 +180,8 @@ export const PWA_HTML = `<!DOCTYPE html>
     }
 
     pairBtn.addEventListener("click", () => claimCode(codeInput.value));
-    onBtn.addEventListener("click", () => sendCommand("on"));
-    offBtn.addEventListener("click", () => sendCommand("off"));
+    monitorOffBtn.addEventListener("click", () => sendCommand("on"));
+    monitorOnBtn.addEventListener("click", () => sendCommand("off"));
     unpairBtn.addEventListener("click", () => {
       localStorage.removeItem(STORAGE_KEY);
       pairing = null;

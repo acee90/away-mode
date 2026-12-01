@@ -47,15 +47,15 @@ final class AwayModeCoreTests: XCTestCase {
         config.enabled = true
         XCTAssertNil(config.command(for: .exit))
         config.center = HomePoint(latitude: 37.5, longitude: 127)
-        XCTAssertEqual(config.command(for: .exit), .on)
-        XCTAssertEqual(config.command(for: .entry), .off)
+        XCTAssertEqual(config.command(for: .exit), .turnMonitorOff)
+        XCTAssertEqual(config.command(for: .entry), .turnMonitorOn)
         config.onEntry = false
         XCTAssertNil(config.command(for: .entry))
-        XCTAssertEqual(config.command(for: .exit), .on)
+        XCTAssertEqual(config.command(for: .exit), .turnMonitorOff)
         config.onEntry = true
         config.onExit = false
         XCTAssertNil(config.command(for: .exit))
-        XCTAssertEqual(config.command(for: .entry), .off)
+        XCTAssertEqual(config.command(for: .entry), .turnMonitorOn)
         config.enabled = false
         XCTAssertNil(config.command(for: .entry))
         config.radius = 10
@@ -66,9 +66,95 @@ final class AwayModeCoreTests: XCTestCase {
 
     func testStateAcceptsDaemonAndWorkerTimestamps() {
         for stamp in ["2026-12-01T01:00:00.123456+00:00", "2026-12-01T01:00:00.123Z", "2026-12-01T01:00:00Z"] {
-            XCTAssertNotNil(DeviceState(deviceOnline: false, mode: .normal, lastReason: "relay", lastChangedAt: stamp).changedDate)
+            XCTAssertNotNil(DeviceState(deviceOnline: false, mode: .on, lastReason: "relay", lastChangedAt: stamp).changedDate)
         }
-        XCTAssertNil(DeviceState(deviceOnline: false, mode: .normal, lastReason: "unknown", lastChangedAt: "").changedDate)
+        let initial = DeviceState(deviceOnline: false, mode: .on, lastReason: "unknown", lastChangedAt: "")
+        XCTAssertNil(initial.changedDate)
+        XCTAssertFalse(initial.hasReport)
+        XCTAssertTrue(DeviceState(deviceOnline: true, mode: .on, lastReason: "relay", lastChangedAt: "").hasReport)
+    }
+
+    func testMonitorLabelsAndCommandsKeepTheirRelayValues() {
+        XCTAssertEqual(MonitorPower(rawValue: "NORMAL")?.label, "모니터 ON")
+        XCTAssertEqual(MonitorPower(rawValue: "REMOTE")?.label, "모니터 OFF")
+        XCTAssertEqual(PCCommand.turnMonitorOn.rawValue, "off")
+        XCTAssertEqual(PCCommand.turnMonitorOn.mode, .on)
+        XCTAssertEqual(PCCommand.turnMonitorOff.rawValue, "on")
+        XCTAssertEqual(PCCommand.turnMonitorOff.mode, .off)
+        let previous = ActivityRecord(source: .departure, command: .turnMonitorOff,
+                                      message: "외출 감지 · PC에서 REMOTE 모드를 확인했습니다.")
+        XCTAssertEqual(previous.displayMessage, "외출 감지 · PC에서 모니터 OFF 상태를 확인했습니다.")
+    }
+
+    func testOffSessionUsesThePCTransitionAndStopsCountingStaleState() throws {
+        let stamp = "2026-11-30T14:00:00.123456+00:00"
+        let off = DeviceState(deviceOnline: true, mode: .off, lastReason: "relay", lastChangedAt: stamp)
+        let start = try XCTUnwrap(off.changedDate)
+        let dayLater = start.addingTimeInterval(24 * 3600)
+        let session = try XCTUnwrap(off.offSession(at: dayLater))
+        XCTAssertEqual(session.seconds, 86_400)
+        XCTAssertEqual(session.kilowattHours, 0.72, accuracy: 0.000001)
+        XCTAssertEqual(session.won, 144, accuracy: 0.000001)
+        XCTAssertEqual(session.costText, "144원")
+        XCTAssertEqual(off.offSession(at: start.addingTimeInterval(1))?.costText, "1원 미만")
+        XCTAssertNil(off.offSession(at: start.addingTimeInterval(-1)))
+        for state in [
+            DeviceState(deviceOnline: false, mode: .off, lastReason: "relay", lastChangedAt: stamp),
+            DeviceState(deviceOnline: true, mode: .on, lastReason: "relay", lastChangedAt: stamp),
+            DeviceState(deviceOnline: true, mode: .off, lastReason: "unknown", lastChangedAt: "")
+        ] {
+            XCTAssertNil(state.offSession(at: dayLater))
+        }
+    }
+
+    func testUsageSplitsAtLocalMidnightMergesOverlapsAndFreezesDisconnectedSessions() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        let midnight = try Date("2026-11-30T15:00:00Z", strategy: .iso8601)
+        let ms = midnight.timeIntervalSince1970 * 1000
+        let hour = 3_600_000.0
+        let usage = MonitorUsage(since: ms - 3 * hour, asOf: ms + 2 * hour,
+                                 periods: [[ms - hour, ms + hour], [ms, ms + hour]], activeSince: ms + hour)
+        let now = midnight.addingTimeInterval(3.5 * 3600)
+        let day = usage.summary(.day, at: now, live: true, calendar: calendar)
+        XCTAssertEqual(day.buckets.count, 24)
+        XCTAssertEqual(day.savings.seconds, 3.5 * 3600)
+        XCTAssertEqual(day.buckets[3].seconds, 1800)
+        XCTAssertNil(day.buckets[4].seconds)
+        let week = usage.summary(.week, at: now, live: false, calendar: calendar)
+        XCTAssertEqual(week.buckets.count, 7)
+        XCTAssertNil(week.buckets[0].seconds)
+        XCTAssertEqual(week.buckets[5].seconds, 3600)
+        XCTAssertEqual(week.buckets[6].seconds, 7200)
+        XCTAssertEqual(week.savings.won, 18, accuracy: 0.000001)
+    }
+
+    func testUsageCountsBothRepeatedHoursAtTheEndOfDaylightSaving() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let now = try Date("2026-11-01T18:00:00Z", strategy: .iso8601)
+        let first = try Date("2026-11-01T05:00:00Z", strategy: .iso8601).timeIntervalSince1970 * 1000
+        let usage = MonitorUsage(since: first, asOf: now.timeIntervalSince1970 * 1000,
+                                 periods: [[first, first + 7_200_000]], activeSince: nil)
+        let summary = usage.summary(.day, at: now, live: true, calendar: calendar)
+        XCTAssertEqual(summary.buckets.count, 25)
+        XCTAssertEqual(summary.buckets.compactMap(\.seconds).filter { $0 > 0 }, [3600, 3600])
+        XCTAssertEqual(summary.savings.seconds, 7200)
+    }
+
+    func testLegacyRelayHistoryRecoversTheSameOffSessionWithoutCountingUnknownGaps() throws {
+        let start = try Date("2026-12-01T02:00:00Z", strategy: .iso8601)
+        let off = DeviceState(deviceOnline: true, mode: .off, lastReason: "relay", lastChangedAt: start.ISO8601Format())
+        let first = try XCTUnwrap(MonitorUsage.observing(off, after: nil, continuous: false, at: start))
+        let stopped = first.stopping(at: start.addingTimeInterval(600))
+        let saved = try JSONDecoder().decode(MonitorUsage.self, from: JSONEncoder().encode(stopped))
+        let resumed = try XCTUnwrap(MonitorUsage.observing(off, after: saved, continuous: false, at: start.addingTimeInterval(1200)))
+        XCTAssertTrue(resumed.periods.isEmpty)
+        let on = DeviceState(deviceOnline: true, mode: .on, lastReason: "relay", lastChangedAt: start.addingTimeInterval(1800).ISO8601Format())
+        let finished = try XCTUnwrap(MonitorUsage.observing(on, after: resumed, continuous: true, at: start.addingTimeInterval(1810)))
+        XCTAssertEqual(finished.periods.map { $0[1] - $0[0] }, [1_800_000])
+        let afterGap = try XCTUnwrap(MonitorUsage.observing(on, after: stopped, continuous: false, at: start.addingTimeInterval(1810)))
+        XCTAssertEqual(afterGap.periods.map { $0[1] - $0[0] }, [600_000])
     }
 
     func testWebSocketQueryRoundTripsOpaqueIdentityAndToken() throws {
@@ -118,9 +204,9 @@ final class AwayModeCoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let log = ActivityLog(base: folder)
         let first = UUID(), second = UUID()
-        let record = ActivityRecord(source: .arrival, command: .off, message: "릴레이 수신")
+        let record = ActivityRecord(source: .arrival, command: .turnMonitorOn, message: "릴레이 수신")
         for _ in 0..<52 {
-            try log.append(ActivityRecord(source: .dashboard, command: .on, message: "상태 확인"), device: first)
+            try log.append(ActivityRecord(source: .dashboard, command: .turnMonitorOff, message: "상태 확인"), device: first)
         }
         try log.append(record, device: second)
         XCTAssertEqual(log.recent(first).count, 50)

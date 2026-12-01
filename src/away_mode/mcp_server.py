@@ -16,22 +16,22 @@ SERVER_INFO = {
 TOOLS = [
     {
         "name": "away_mode_status",
-        "description": "Get the current Ubuntu remote control mode (NORMAL or REMOTE) and last transition reason.",
+        "description": "Read the physical monitor state (NORMAL means ON, REMOTE means OFF) and the last change reason.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "away_mode_on",
-        "description": "Switch Ubuntu to REMOTE mode (enable virtual primary display, turn off physical monitor, prevent sleep).",
+        "description": "Turn the physical monitor OFF, use the virtual display and prevent sleep.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "away_mode_off",
-        "description": "Switch Ubuntu back to NORMAL mode (enable physical monitor as primary, disable virtual display, restore sleep).",
+        "description": "Turn the physical monitor ON, make it primary and restore the sleep policy.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "away_mode_toggle",
-        "description": "Toggle Ubuntu between NORMAL and REMOTE mode.",
+        "description": "Toggle the physical monitor between ON and OFF.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 ]

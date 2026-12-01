@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="132" viewBox="0 0 240 132">
+  <defs>
+    <linearGradient id="metal" x2=".92" y2=".55" gradientUnits="objectBoundingBox">
+      <stop stop-color="#E1E7ED"/><stop offset=".53" stop-color="#ADBAC7"/><stop offset="1" stop-color="#8595A7"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#26374A"/><stop offset=".62" stop-color="#1C2A3C"/><stop offset="1" stop-color="#132033"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="120" cy="122" rx="60" ry="4" fill="#0B1321"/>
+  <rect x="113" y="88" width="14" height="30" rx="3" fill="url(#metal)"/>
+  <rect x="94" y="115" width="52" height="5" rx="2.5" fill="#AAB8C6"/>
+  <rect x="39" y="9" width="162" height="87" rx="7" fill="url(#metal)"/>
+  <rect x="44" y="14" width="152" height="72" rx="3" fill="url(#glass)"/>
+  <path d="M48 16h60L78 79H46V19q0-3 2-3z" fill="#3A4A60" opacity=".28"/>
+  <circle cx="188" cy="91" r="1.6" fill="#556F6B"/>
+</svg>

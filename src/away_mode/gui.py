@@ -16,6 +16,8 @@ from away_mode.autostart import (
 )
 from away_mode.config import Config, default_socket_path, load_config, save_config
 from away_mode.server import send_unix_command
+from away_mode.state import Mode
+from away_mode.tray import presentation_for_mode
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,7 @@ def launch_gui(config_path: Path) -> int:
     status_frame.add(status_box)
 
     status_label = Gtk.Label(xalign=0)
-    toggle_btn = Gtk.Button(label="원격 모드 전환")
+    toggle_btn = Gtk.Button(label="모니터 켜기 / 끄기")
     status_box.pack_start(status_label, True, True, 0)
     status_box.pack_end(toggle_btn, False, False, 0)
     root.pack_start(status_frame, False, False, 0)
@@ -58,10 +60,14 @@ def launch_gui(config_path: Path) -> int:
         if sock_path.exists():
             try:
                 st = send_unix_command(sock_path, "status")
-                mode = st.get("mode", "UNKNOWN")
-                status_label.set_markup(f"데몬: <b>실행 중</b>  |  모드: <b>{mode}</b>")
+                if st.get("mode") not in (Mode.NORMAL, Mode.REMOTE):
+                    status_label.set_text("모니터 상태 확인 중")
+                    toggle_btn.set_sensitive(False)
+                    return
+                display = presentation_for_mode(Mode(st["mode"]))
+                status_label.set_markup(f"데몬: <b>실행 중</b>  |  <b>{display.panel_label}</b>")
                 toggle_btn.set_sensitive(True)
-                toggle_btn.set_label("NORMAL로 복귀" if mode == "REMOTE" else "REMOTE로 전환")
+                toggle_btn.set_label(display.toggle_text)
                 return
             except OSError:
                 pass
@@ -100,7 +106,7 @@ def launch_gui(config_path: Path) -> int:
     sys_grid.attach(autostart_switch, 1, 0, 1, 1)
     sys_grid.attach(Gtk.Label(label="우분투 상단 상태창 아이콘 표시", xalign=0), 0, 1, 1, 1)
     sys_grid.attach(tray_switch, 1, 1, 1, 1)
-    sys_grid.attach(Gtk.Label(label="REMOTE 모드 중 절전 방지", xalign=0), 0, 2, 1, 1)
+    sys_grid.attach(Gtk.Label(label="모니터를 끄면 PC 절전 방지", xalign=0), 0, 2, 1, 1)
     sys_grid.attach(sleep_switch, 1, 2, 1, 1)
     sys_grid.set_column_homogeneous(False)
     root.pack_start(sys_frame, False, False, 0)

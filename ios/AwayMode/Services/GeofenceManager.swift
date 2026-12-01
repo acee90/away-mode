@@ -23,7 +23,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
     private struct Job {
         let token: UUID
         let device: PairingCredentials
-        let event: HomeEvent
+        let command: PCCommand
         let task: Task<Void, Never>
         let backgroundID: UIBackgroundTaskIdentifier
     }
@@ -60,7 +60,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
         case .authorizedAlways, .authorizedWhenInUse: manager.requestLocation()
         case .notDetermined: manager.requestWhenInUseAuthorization()
         default:
-            locationError = "설정에서 위치 접근을 허용하거나 지도를 탭해 집을 지정하세요."
+            locationError = "현재 위치를 사용하려면 설정에서 위치 접근을 허용하세요. 주소 검색이나 지도 이동으로도 집을 지정할 수 있습니다."
             cancelLocation()
         }
     }
@@ -89,14 +89,14 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
         guard locating else { return }
         defer { cancelLocation() }
         guard let location = locations.last, location.horizontalAccuracy >= 0 else {
-            locationError = "현재 위치를 확인할 수 없습니다. 다시 시도하거나 지도를 탭하세요."
+            locationError = "현재 위치를 확인할 수 없습니다. 주소를 검색하거나 지도를 끌어 위치를 정하세요."
             return
         }
         locationCompletion?(HomePoint(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if locating { locationError = "현재 위치를 가져오지 못했습니다. 다시 시도하거나 지도를 탭하세요." }
+        if locating { locationError = "현재 위치를 확인할 수 없습니다. 주소를 검색하거나 지도를 끌어 위치를 정하세요." }
         cancelLocation()
     }
 
@@ -184,7 +184,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
         let background = UIApplication.shared.beginBackgroundTask(withName: "Away Mode home transition") { [weak self] in
             guard let self, let job = self.jobs[id], job.token == token else { return }
             let message = "백그라운드 시간이 만료되었습니다. 앱에서 PC 상태를 확인하세요."
-            self.record(job.device, source: source, command: event == .exit ? .on : .off, message: message, failed: true)
+            self.record(job.device, source: source, command: job.command, message: message, failed: true)
             if job.device.home.notify { self.notifications.deliver(title: job.device.name, message: message) }
             self.finish(id, token: token)
         }
@@ -194,7 +194,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
               let expected = self.region(for: device), matches(expected, received),
               let command = device.home.command(for: event) else { return }
         if let old = jobs[id] {
-            if old.event == event { return }
+            if old.command == command { return }
             finish(id, token: old.token)
         }
         let task = Task { [weak self] in
@@ -209,7 +209,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
                 }
                 let confirmed = UIApplication.shared.backgroundTimeRemaining > 4
                     ? await self.api.confirm(command, device: device) : false
-                message = confirmed ? "\(source.rawValue) 감지 · PC에서 \(command.mode.rawValue) 모드를 확인했습니다."
+                message = confirmed ? "\(source.rawValue) 감지 · PC에서 \(command.mode.label) 상태를 확인했습니다."
                     : "\(source.rawValue) 감지 · 전환 요청을 전달했습니다. PC 상태는 앱에서 확인하세요."
                 failed = false
             } catch {
@@ -222,7 +222,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
             self.record(device, source: source, command: command, message: message, failed: failed)
             if device.home.notify { self.notifications.deliver(title: device.name, message: message) }
         }
-        jobs[id] = Job(token: token, device: device, event: event, task: task, backgroundID: background)
+        jobs[id] = Job(token: token, device: device, command: command, task: task, backgroundID: background)
         scheduled = true
     }
 

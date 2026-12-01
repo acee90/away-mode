@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { PWA_HTML, PWA_ICON_SVG, PWA_MANIFEST } from "./pwa";
+import { MonitorUsageStore } from "./monitor-usage";
 
 export interface Env {
   DEVICE_RELAY: DurableObjectNamespace<DeviceRelayDO>;
@@ -89,6 +90,7 @@ export class PairingRegistryDO extends DurableObject<Env> {
 }
 
 export class DeviceRelayDO extends DurableObject<Env> {
+  private readonly usage: MonitorUsageStore;
   private lastState: DeviceState = {
     mode: "NORMAL",
     state: "off",
@@ -98,6 +100,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.usage = new MonitorUsageStore(ctx.storage.sql);
     ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS device_meta (
@@ -109,6 +112,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
           created_at INTEGER NOT NULL
         );
       `);
+      this.usage.initialize();
       const saved = this.ctx.storage.sql
         .exec<{ value: string }>("SELECT value FROM device_meta WHERE key = 'last_state'")
         .toArray();
@@ -152,6 +156,10 @@ export class DeviceRelayDO extends DurableObject<Env> {
 
   private isDeviceOnline(): boolean {
     return this.ctx.getWebSockets("device").some(ws => ws.readyState === WebSocket.OPEN);
+  }
+
+  private snapshot(deviceOnline = this.isDeviceOnline()) {
+    return { deviceOnline, ...this.lastState, usage: this.usage.snapshot(deviceOnline, Date.now()) };
   }
 
   private broadcastToClients(payload: Record<string, unknown>): void {
@@ -209,6 +217,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
       if (!ok) return new Response("Unauthorized device", { status: 401 });
 
       // Close previous stale device sockets
+      this.usage.beginConnection(this.isDeviceOnline(), Date.now());
       for (const old of this.ctx.getWebSockets("device")) {
         try {
           old.close(1000, "Replaced by new connection");
@@ -227,8 +236,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
       );
       this.broadcastToClients({
         type: "state",
-        deviceOnline: true,
-        ...this.lastState,
+        ...this.snapshot(true),
       });
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
@@ -244,8 +252,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
       pair[1].send(
         JSON.stringify({
           type: "state",
-          deviceOnline: this.isDeviceOnline(),
-          ...this.lastState,
+          ...this.snapshot(),
         }),
       );
       return new Response(null, { status: 101, webSocket: pair[0] });
@@ -259,7 +266,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
         return Response.json({ error: "unauthorized" }, { status: 401 });
       }
       if (readStatus) {
-        return Response.json({ deviceOnline: this.isDeviceOnline(), ...this.lastState }, {
+        return Response.json(this.snapshot(), {
           headers: { "Cache-Control": "no-store" },
         });
       }
@@ -287,21 +294,24 @@ export class DeviceRelayDO extends DurableObject<Env> {
 
     const tags = this.ctx.getTags(ws);
     if (tags.includes("device")) {
-      if (data.type === "state") {
+      if (data.type === "state" && ws.readyState === WebSocket.OPEN) {
+        const changedAt = String(data.last_changed_at || data.timestamp || "");
         this.lastState = {
           mode: String(data.mode || "NORMAL"),
           state: String(data.state || "off"),
           lastReason: String(data.last_reason || data.reason || "sync"),
-          lastChangedAt: String(data.last_changed_at || data.timestamp || new Date().toISOString()),
+          lastChangedAt: changedAt || new Date().toISOString(),
         };
-        this.ctx.storage.sql.exec(
-          "INSERT OR REPLACE INTO device_meta (key, value) VALUES ('last_state', ?)",
-          JSON.stringify(this.lastState),
-        );
+        this.ctx.storage.transactionSync(() => {
+          this.usage.report(String(data.mode), changedAt, Date.now());
+          this.ctx.storage.sql.exec(
+            "INSERT OR REPLACE INTO device_meta (key, value) VALUES ('last_state', ?)",
+            JSON.stringify(this.lastState),
+          );
+        });
         this.broadcastToClients({
           type: "state",
-          deviceOnline: true,
-          ...this.lastState,
+          ...this.snapshot(true),
         });
       }
       return;
@@ -320,10 +330,11 @@ export class DeviceRelayDO extends DurableObject<Env> {
   async webSocketClose(ws: WebSocket): Promise<void> {
     const tags = this.ctx.getTags(ws);
     if (tags.includes("device")) {
+      const online = this.ctx.getWebSockets("device").some(other => other !== ws && other.readyState === WebSocket.OPEN);
+      if (!online) this.usage.disconnect(Date.now());
       this.broadcastToClients({
         type: "state",
-        deviceOnline: this.ctx.getWebSockets("device").some(other => other !== ws && other.readyState === WebSocket.OPEN),
-        ...this.lastState,
+        ...this.snapshot(online),
       });
     } else if (tags.includes("client")) {
       this.notifyClientCount();

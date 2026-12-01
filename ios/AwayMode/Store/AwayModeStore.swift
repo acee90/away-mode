@@ -22,9 +22,12 @@ final class AwayModeStore {
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var commandTask: Task<Void, Never>?
+    #if DEBUG
+    @ObservationIgnored private var isPreview = false
+    #endif
 
     var selected: PairingCredentials? { roster.selected }
-    var canControl: Bool { connection == .connected && state?.deviceOnline == true && pending == nil }
+    var canControl: Bool { connection == .connected && state?.deviceOnline == true && state?.hasReport == true && pending == nil }
 
     init() {
         geofences.onRecord = { [weak self] in
@@ -72,7 +75,8 @@ final class AwayModeStore {
 
     func rename(_ name: String, id: UUID) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let index = roster.devices.firstIndex(where: { $0.id == id }) else { return }
+        guard !name.isEmpty else { throw ConfigurationError("PC 이름을 입력하세요.") }
+        guard let index = roster.devices.firstIndex(where: { $0.id == id }) else { throw RelayError.noDevice }
         var updated = roster
         updated.devices[index].name = name
         try save(updated)
@@ -98,6 +102,7 @@ final class AwayModeStore {
         updated.remove(id)
         try save(updated)
         log.remove(id)
+        ObservedUsageStore.remove(id)
     }
 
     private func save(_ updated: PairedDevices) throws {
@@ -128,12 +133,21 @@ final class AwayModeStore {
     }
 
     private func disconnect() {
+        stopRecording()
         connectionTask?.cancel()
         connectionTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         if pending != nil { finishCommand("연결이 종료되어 PC 상태를 확인할 수 없습니다.", failed: true) }
         connection = .idle
+    }
+
+    private func stopRecording() {
+        guard connection == .connected, let device = selected, let usage = state?.usage,
+              usage.recordedOnPhone == true, usage.activeSince != nil else { return }
+        let stopped = usage.stopping(at: .now)
+        state?.usage = stopped
+        ObservedUsageStore.save(stopped, for: device.id)
     }
 
     private func connect(_ device: PairingCredentials) {
@@ -145,21 +159,28 @@ final class AwayModeStore {
                     let ws = try RelayWebSocketClient.open(for: device)
                     socket = ws
                     while !Task.isCancelled {
-                        let update = try await RelayWebSocketClient.nextState(on: ws)
+                        var update = try await RelayWebSocketClient.nextState(on: ws)
                         guard !Task.isCancelled, socket === ws else { return }
                         delay = 1
+                        if update.usage == nil {
+                            let previous = state?.usage?.recordedOnPhone == true ? state?.usage : ObservedUsageStore.load(device.id)
+                            update.usage = MonitorUsage.observing(update, after: previous,
+                                                                  continuous: connection == .connected && state?.deviceOnline == true, at: .now)
+                            if let usage = update.usage { ObservedUsageStore.save(usage, for: device.id) }
+                        }
                         let changed = state != update
                         connection = .connected
                         state = update
                         if let pending, !update.deviceOnline {
-                            finishCommand("PC가 오프라인으로 전환되어 \(pending.mode.rawValue) 상태를 확인할 수 없습니다.", failed: true)
-                        } else if pending?.mode == update.mode {
-                            finishCommand("PC에서 \(update.mode.rawValue) 모드를 확인했습니다.", failed: false)
+                            finishCommand("PC 연결이 끊겨 \(pending.mode.label) 상태를 확인할 수 없습니다.", failed: true)
+                        } else if update.hasReport, pending?.mode == update.mode {
+                            finishCommand("PC에서 \(update.mode.label) 상태를 확인했습니다.", failed: false)
                         }
                         if changed { refreshWidgets() }
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
+                    stopRecording()
                     let status = (socket?.response as? HTTPURLResponse)?.statusCode
                     socket?.cancel(with: .goingAway, reason: nil)
                     socket = nil
@@ -179,7 +200,19 @@ final class AwayModeStore {
     }
 
     func send(_ command: PCCommand) {
-        guard canControl, state?.mode != command.mode, let socket else { return }
+        guard canControl, state?.mode != command.mode else { return }
+        #if DEBUG
+        if isPreview {
+            let now = Date()
+            var update = DeviceState(deviceOnline: true, mode: command.mode, lastReason: "relay",
+                                     lastChangedAt: now.ISO8601Format())
+            update.usage = MonitorUsage.observing(update, after: state?.usage, continuous: true, at: now)
+            update.usage?.recordedOnPhone = nil
+            state = update
+            return
+        }
+        #endif
+        guard let socket else { return }
         pending = command
         notice = nil
         commandTask = Task {
@@ -187,7 +220,7 @@ final class AwayModeStore {
                 try Task.checkCancellation()
                 try await RelayWebSocketClient.send(command, on: socket)
                 try await Task.sleep(for: .seconds(8))
-                if !Task.isCancelled { finishCommand("PC 응답이 지연되고 있습니다. 현재 모드를 확인하세요.", failed: true) }
+                if !Task.isCancelled { finishCommand("PC 응답이 늦어지고 있습니다. 모니터 상태를 확인하세요.", failed: true) }
             } catch {
                 if !Task.isCancelled { finishCommand("전환 요청을 보내지 못했습니다.", failed: true) }
             }
@@ -211,3 +244,19 @@ struct ConfigurationError: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
+
+#if DEBUG
+extension AwayModeStore {
+    static func preview(_ mode: MonitorPower) -> AwayModeStore {
+        let store = AwayModeStore()
+        let device = PairingCredentials(id: UUID(), relay: URL(string: "https://preview.invalid")!,
+                                        deviceId: "preview", clientToken: "", name: "서재 PC")
+        store.roster = PairedDevices(devices: [device], selectedID: device.id)
+        store.state = .preview(mode)
+        store.connection = .connected
+        store.loaded = true
+        store.isPreview = true
+        return store
+    }
+}
+#endif

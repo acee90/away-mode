@@ -10,25 +10,31 @@
 		003E6518130714010104EBF3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A05AD8E4055DFAD24C7D172 /* SettingsView.swift */; };
 		0B6D9BFDC07F714EC8158552 /* AwayModeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DB4E9FB34FB37B636B747C /* AwayModeWidgets.swift */; };
 		0F01C1E0768B95559C2027C2 /* ActivityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CD73BAE39CD407C19099CB /* ActivityLog.swift */; };
-		26842E734B0991BFA8D219F4 /* SetRemoteMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF370BF6D4F9F0C43DB090F /* SetRemoteMode.swift */; };
+		26842E734B0991BFA8D219F4 /* SetMonitorPower.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF370BF6D4F9F0C43DB090F /* SetMonitorPower.swift */; };
 		26981CC9425D284AE184A14D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 933E9DEBD76AE9D4D3DE9C6B /* Assets.xcassets */; };
 		295B800740FFAEA39F85C410 /* GeofenceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5888356E18B5C36DFC3473D /* GeofenceManager.swift */; };
 		44036F8086D83FA91CEE3A8B /* RelayHTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7497183646674BCB4BAD8628 /* RelayHTTPClient.swift */; };
 		44DE71493EB0115CC6278662 /* RelayWebSocketClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D73B1D8FBE85FB5A27C19CD4 /* RelayWebSocketClient.swift */; };
 		478132F104501C05EF41ED77 /* ActivityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CD73BAE39CD407C19099CB /* ActivityLog.swift */; };
 		5763F94A228EB62DEB12915A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2B608CBA5936BCBA5EBDB6 /* NotificationService.swift */; };
+		4BA39D4D193847E49930AEF1 /* AddressSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669C975EB7964E6CA7DB90E3 /* AddressSearchView.swift */; };
+		488630B145015AAEB1177515 /* UsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA64426DAAF576F906A3FB7 /* UsageView.swift */; };
 		66267175EC92B989C6859CC5 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3EEE86CD829E4FE9B491796 /* DashboardView.swift */; };
 		73356FD538CFBE2344CB9DCC /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA234EEA2162BF99B2D700DF /* KeychainStore.swift */; };
+		9E6AAD37661F54C89C85A742 /* MonitorStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41E4357DB9531ABD472EB1 /* MonitorStyle.swift */; };
+		4499F7B808D25F94BAF2D316 /* MonitorUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C8D8683AA02546BBC19D5FF /* MonitorUsage.swift */; };
 		7B6C1AA468077C66E09ADFDF /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC06424EF7B1E21EDE946D3 /* Device.swift */; };
 		845E11663027FD0B646F9D57 /* RelayHTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7497183646674BCB4BAD8628 /* RelayHTTPClient.swift */; };
 		8A1EED22144C3F04485A69EE /* AwayModeWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 3D9F7C4D736BBE762D0569DA /* AwayModeWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AFD71571970CFF5C76131770 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6672C8C06A2FDBD7521CBB73 /* PairingView.swift */; };
 		B398004B8CE581F784A95975 /* AwayModeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA8BE3CB9B1CAA66E0BF4BE /* AwayModeApp.swift */; };
+		EEA18D83FBB959C682C392AA /* MonitorStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A41E4357DB9531ABD472EB1 /* MonitorStyle.swift */; };
+		1768D83D7D2D5A7C9ECEFAF7 /* MonitorUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C8D8683AA02546BBC19D5FF /* MonitorUsage.swift */; };
 		C116F42AEB8CACE22AECA80A /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC06424EF7B1E21EDE946D3 /* Device.swift */; };
 		C3898B576E4B4719711D07A2 /* AwayModeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B040122DB45E780422DCDA9 /* AwayModeStore.swift */; };
 		C6164A785524743A398EEFA3 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA234EEA2162BF99B2D700DF /* KeychainStore.swift */; };
 		CEFE391C2BCDC419D19AF042 /* GeofenceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DAC93EB1EFD405EECA9C217 /* GeofenceSettingsView.swift */; };
-		D64CC6DCAF72E0A9918A83CE /* SetRemoteMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF370BF6D4F9F0C43DB090F /* SetRemoteMode.swift */; };
+		D64CC6DCAF72E0A9918A83CE /* SetMonitorPower.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF370BF6D4F9F0C43DB090F /* SetMonitorPower.swift */; };
 		E2A374CFFE6B28612FABAC46 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 753E50B894117998B30DAAEE /* QRScannerView.swift */; };
 		F1671213592461B25DF986F2 /* RelayWebSocketClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D73B1D8FBE85FB5A27C19CD4 /* RelayWebSocketClient.swift */; };
 /* End PBXBuildFile section */
@@ -59,8 +65,10 @@
 
 /* Begin PBXFileReference section */
 		05CD73BAE39CD407C19099CB /* ActivityLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLog.swift; sourceTree = "<group>"; };
-		0DF370BF6D4F9F0C43DB090F /* SetRemoteMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetRemoteMode.swift; sourceTree = "<group>"; };
+		0DF370BF6D4F9F0C43DB090F /* SetMonitorPower.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetMonitorPower.swift; sourceTree = "<group>"; };
 		14DB4E9FB34FB37B636B747C /* AwayModeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AwayModeWidgets.swift; sourceTree = "<group>"; };
+		2A41E4357DB9531ABD472EB1 /* MonitorStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorStyle.swift; sourceTree = "<group>"; };
+		3C8D8683AA02546BBC19D5FF /* MonitorUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorUsage.swift; sourceTree = "<group>"; };
 		1CC06424EF7B1E21EDE946D3 /* Device.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Device.swift; sourceTree = "<group>"; };
 		2DAC93EB1EFD405EECA9C217 /* GeofenceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeofenceSettingsView.swift; sourceTree = "<group>"; };
 		3D9F7C4D736BBE762D0569DA /* AwayModeWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AwayModeWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -76,6 +84,8 @@
 		AA234EEA2162BF99B2D700DF /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		D73B1D8FBE85FB5A27C19CD4 /* RelayWebSocketClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayWebSocketClient.swift; sourceTree = "<group>"; };
 		DBA8BE3CB9B1CAA66E0BF4BE /* AwayModeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AwayModeApp.swift; sourceTree = "<group>"; };
+		669C975EB7964E6CA7DB90E3 /* AddressSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressSearchView.swift; sourceTree = "<group>"; };
+		1CA64426DAAF576F906A3FB7 /* UsageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageView.swift; sourceTree = "<group>"; };
 		E3EEE86CD829E4FE9B491796 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		F5888356E18B5C36DFC3473D /* GeofenceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeofenceManager.swift; sourceTree = "<group>"; };
 		F5D1A1B034B7E5EA1D02B6FC /* App-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "App-Info.plist"; sourceTree = "<group>"; };
@@ -104,6 +114,8 @@
 			isa = PBXGroup;
 			children = (
 				05CD73BAE39CD407C19099CB /* ActivityLog.swift */,
+				2A41E4357DB9531ABD472EB1 /* MonitorStyle.swift */,
+				3C8D8683AA02546BBC19D5FF /* MonitorUsage.swift */,
 				1CC06424EF7B1E21EDE946D3 /* Device.swift */,
 				AA234EEA2162BF99B2D700DF /* KeychainStore.swift */,
 				7497183646674BCB4BAD8628 /* RelayHTTPClient.swift */,
@@ -153,6 +165,8 @@
 		714E1677D5C62487E7CDAE77 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				669C975EB7964E6CA7DB90E3 /* AddressSearchView.swift */,
+				1CA64426DAAF576F906A3FB7 /* UsageView.swift */,
 				E3EEE86CD829E4FE9B491796 /* DashboardView.swift */,
 				2DAC93EB1EFD405EECA9C217 /* GeofenceSettingsView.swift */,
 				6672C8C06A2FDBD7521CBB73 /* PairingView.swift */,
@@ -165,7 +179,7 @@
 		AD9607F9097604B471F8987B /* Intents */ = {
 			isa = PBXGroup;
 			children = (
-				0DF370BF6D4F9F0C43DB090F /* SetRemoteMode.swift */,
+				0DF370BF6D4F9F0C43DB090F /* SetMonitorPower.swift */,
 			);
 			path = Intents;
 			sourceTree = "<group>";
@@ -311,11 +325,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				0F01C1E0768B95559C2027C2 /* ActivityLog.swift in Sources */,
+				EEA18D83FBB959C682C392AA /* MonitorStyle.swift in Sources */,
+				1768D83D7D2D5A7C9ECEFAF7 /* MonitorUsage.swift in Sources */,
 				C116F42AEB8CACE22AECA80A /* Device.swift in Sources */,
 				73356FD538CFBE2344CB9DCC /* KeychainStore.swift in Sources */,
 				44036F8086D83FA91CEE3A8B /* RelayHTTPClient.swift in Sources */,
 				44DE71493EB0115CC6278662 /* RelayWebSocketClient.swift in Sources */,
-				D64CC6DCAF72E0A9918A83CE /* SetRemoteMode.swift in Sources */,
+				D64CC6DCAF72E0A9918A83CE /* SetMonitorPower.swift in Sources */,
 				0B6D9BFDC07F714EC8158552 /* AwayModeWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -328,17 +344,21 @@
 				295B800740FFAEA39F85C410 /* GeofenceManager.swift in Sources */,
 				5763F94A228EB62DEB12915A /* NotificationService.swift in Sources */,
 				C3898B576E4B4719711D07A2 /* AwayModeStore.swift in Sources */,
+				4BA39D4D193847E49930AEF1 /* AddressSearchView.swift in Sources */,
+				488630B145015AAEB1177515 /* UsageView.swift in Sources */,
 				66267175EC92B989C6859CC5 /* DashboardView.swift in Sources */,
 				CEFE391C2BCDC419D19AF042 /* GeofenceSettingsView.swift in Sources */,
 				AFD71571970CFF5C76131770 /* PairingView.swift in Sources */,
 				E2A374CFFE6B28612FABAC46 /* QRScannerView.swift in Sources */,
 				003E6518130714010104EBF3 /* SettingsView.swift in Sources */,
 				478132F104501C05EF41ED77 /* ActivityLog.swift in Sources */,
+				9E6AAD37661F54C89C85A742 /* MonitorStyle.swift in Sources */,
+				4499F7B808D25F94BAF2D316 /* MonitorUsage.swift in Sources */,
 				7B6C1AA468077C66E09ADFDF /* Device.swift in Sources */,
 				C6164A785524743A398EEFA3 /* KeychainStore.swift in Sources */,
 				845E11663027FD0B646F9D57 /* RelayHTTPClient.swift in Sources */,
 				F1671213592461B25DF986F2 /* RelayWebSocketClient.swift in Sources */,
-				26842E734B0991BFA8D219F4 /* SetRemoteMode.swift in Sources */,
+				26842E734B0991BFA8D219F4 /* SetMonitorPower.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

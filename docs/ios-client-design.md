@@ -2,7 +2,7 @@
 
 ## 1. 프로젝트 개요
 
-- **목적:** iOS 네이티브 앱을 통해 원격지에서도 우분투 PC의 `away-mode`(`NORMAL` ↔ `REMOTE`) 상태를 실시간으로 확인·조작하고, 사용자의 외출/귀가를 위치 기반으로 감지해 자동으로 모니터 및 절전 모드를 전환한다.
+- **목적:** iPhone에서 우분투 PC의 모니터를 켜거나 끄고 외출·귀가 시 이를 자동화한다. 화면의 **모니터 ON**과 **모니터 OFF**는 릴레이의 `NORMAL`, `REMOTE`에 각각 대응한다.
 - **대상 환경:** iOS 17.0+ (Swift 5.9+, SwiftUI)
 - **연동 백엔드:** 기존 Cloudflare Workers + Durable Objects 릴레이 (`https://away-mode-relay.outshinelee.workers.dev`) 및 우분투 `away-mode` 데몬
 
@@ -19,24 +19,25 @@
 - 앱 포그라운드 진입 시 `wss://<relay>/ws/client` WebSocket에 연결해 실시간 상태를 수신한다.
 - 표시 항목:
   - 우분투 PC 온라인/오프라인 여부 (`deviceOnline`)
-  - 현재 모드 (`NORMAL` / `REMOTE`)
+  - 모니터 ON/OFF. 오늘 누적 OFF 시간과 예상 절감 전력량·금액(30 W, 200원/kWh 가정)
   - 마지막 전환 사유 및 시각 (`lastReason`, `lastChangedAt`)
 - 조작 기능:
-  - `REMOTE 켜기 (모니터 OFF)` / `NORMAL 복귀 (모니터 ON)` 원터치 버튼
-  - PC가 오프라인일 때 조작 버튼 비활성화 및 재연결 상태 표시
+  - 전원 스위치로 제어하고 PC가 보고한 상태에 맞춰 벡터 모니터의 화면과 표시등을 밝히거나 끈다.
+  - 오프라인과 응답 대기 중에는 중복 조작을 막고 연결 상태를 표시한다.
+  - 카드 아래 **오늘 절감** 한 줄에서 꺼둔 시간을 시:분:초로 표시하고 옆에서 절감 전력량과 예상 금액을 번갈아 보여준다. 누르면 시간대별 또는 최근 7일간의 상세 통계를 볼 수 있다.
 
 ### F-03. 위치 기반 백그라운드 자동 전환 (Geofencing)
-- 사용자가 지도(MapKit)에서 "집" 위치와 반경(기본 `150m`, 설정 범위 `100m ~ 500m`)을 지정한다.
+- 주소·장소 검색이나 현재 위치로 지도를 이동한 뒤, 지도를 끌어 중앙 핀으로 집 위치를 지정한다. 반경은 기본 `150m`, 설정 범위는 `100m ~ 500m`이다.
 - `CoreLocation`의 `CLCircularRegion` 모니터링을 등록해 **앱이 백그라운드이거나 완전 종료된 상태에서도** 영역 진입/이탈 이벤트를 수신한다:
-  - **외출 감지 (`didExitRegion`):** `POST /api/device/<deviceId>/command` (`{"action": "on"}`) 호출 → `REMOTE` 전환
-  - **귀가 감지 (`didEnterRegion`):** `POST /api/device/<deviceId>/command` (`{"action": "off"}`) 호출 → `NORMAL` 전환
+  - **외출 감지 (`didExitRegion`):** `POST /api/device/<deviceId>/command` (`{"action": "on"}`) 호출 → 모니터 끄기
+  - **귀가 감지 (`didEnterRegion`):** `POST /api/device/<deviceId>/command` (`{"action": "off"}`) 호출 → 모니터 켜기
 - **안전 장치:**
   - 자동 전환 마스터 ON/OFF 토글 제공
-  - 외출/귀가 개별 활성화 옵션 (예: 외출 시 자동 ON만 켜고, 귀가 시는 수동/비상 복구 사용 가능)
-  - 자동 전환 실행 결과를 로컬 알림(UserNotifications)으로 안내 (예: `"외출 감지: 집 PC를 REMOTE 모드로 전환했습니다."`)
+  - 외출·귀가 동작을 개별 설정. 외출할 때만 모니터를 자동으로 끌 수 있다.
+  - 로컬 알림에 요청 전달 또는 모니터 상태 확인 결과를 표시한다.
 
 ### F-04. 기기 관리 및 실행 로그
-- 등록된 PC 별칭 편집(예: `"집 우분투"`), 연결 해제(Unpair), 최근 수동/자동 전환 이력(로컬 로그) 확인 기능 제공
+- 등록된 PC 목록의 각 행에서 이름을 변경한다. 연결 해제와 최근 수동·자동 전환 기록은 선택한 PC를 기준으로 한다.
 
 ---
 
@@ -46,7 +47,7 @@
 flowchart LR
     Launch["앱 실행"] --> Check{"Keychain에<br/>페어링 정보 있음?"}
     Check -- "아니오" --> Pair["① 페어링 화면<br/>(QR 스캔 + 6자리 코드 입력)"]
-    Pair -- "연결 성공" --> Main["② 메인 제어 화면<br/>(상태 카드 + ON/OFF 버튼)"]
+    Pair -- "연결 성공" --> Main["② 메인 제어 화면<br/>(모니터 전원 스위치)"]
     Check -- "예" --> Main
     Main --> Geo["③ 위치 자동화 설정<br/>(지도 + 반경 + 외출/귀가 토글)"]
     Main --> Settings["④ 설정 및 로그<br/>(기기 정보 / 연결 해제 / 이력)"]
@@ -59,13 +60,13 @@ flowchart LR
    - 하단: 릴레이 URL 수동 입력(접힘/고급 설정)
 2. **② 메인 제어 화면 (`DashboardView`)**
    - 상단 바: PC 이름 + 온라인/오프라인 상태 점 + 설정 아이콘
-   - 중앙 카드: 현재 모드(`NORMAL` 초록 / `REMOTE` 하늘색) + 설명 문구 + 마지막 변경 시각
-   - 조작 버튼: `REMOTE 켜기 (모니터 OFF)` / `NORMAL 복귀 (모니터 ON)`
+   - 벡터 그림 아래에 **모니터** 라벨을 두고 오른쪽 스위치에 **ON/OFF** 표시
+   - 카드 안 **오늘 절감** 한 줄을 눌러 일간·주간 차트 열기
    - 하단 배너: 위치 자동화 활성 상태 요약 (예: `"집 지오펜싱 켜짐 · 반경 150m"`) → 탭 시 ③으로 이동
 3. **③ 위치 자동화 설정 화면 (`GeofenceSettingsView`)**
-   - MapKit 지도 뷰 (집 핀 + 반경 원 오버레이, `현재 위치로 설정` 버튼)
+   - MapKit 주소 검색, 현재 위치 사용, 중앙 핀과 반경 원이 있는 지도
    - 반경 슬라이더 (`100m ~ 500m`)
-   - 스위치: `위치 자동 전환 사용`, `외출 시 REMOTE 켜기`, `귀가 시 NORMAL 복귀`, `전환 시 알림 받기`
+   - 스위치: `위치 자동 전환 사용`, `외출 시 모니터 끄기`, `귀가 시 모니터 켜기`, `전환 시 알림 받기`
    - 위치 권한 상태 안내 배너 (`"항상 허용"` 미설정 시 iOS 설정 앱 바로가기 버튼)
 4. **④ 설정 및 로그 화면 (`SettingsView`)**
    - 연결된 `Device ID`, 릴레이 URL, 최근 자동/수동 전환 기록 리스트
@@ -163,7 +164,7 @@ sequenceDiagram
     PC->>PC: 가상 모니터 활성 -> 물리 모니터 OFF -> 절전 방지
     PC-->>Relay: WebSocket {"type":"state","mode":"REMOTE"}
     Relay-->>App: HTTP 200 {"ok": true}
-    App->>iOS: 로컬 알림 발송 ("외출 감지: REMOTE 전환")
+    App->>iOS: 로컬 알림 발송 (외출 시 모니터 끄기 요청 결과)
     App->>App: endBackgroundTask()
 ```
 
@@ -177,7 +178,7 @@ sequenceDiagram
 ### 6.1 필수 Info.plist 권한 및 Capabilities
 - `NSCameraUsageDescription`: 우분투 PC의 페어링 QR 코드를 스캔하기 위해 필요
 - `NSLocationWhenInUseUsageDescription`: 지도에서 집 위치를 설정하기 위해 필요
-- `NSLocationAlwaysAndWhenInUseUsageDescription`: 앱이 꺼져 있어도 외출/귀가 시 자동으로 원격 모드를 전환하기 위해 필요
+- `NSLocationAlwaysAndWhenInUseUsageDescription`: 앱이 꺼져 있어도 외출·귀가 시 모니터를 끄거나 켜기 위해 필요
 - `UIBackgroundModes`: `location` (백그라운드 지오펜싱 기상용)
 
 ### 6.2 Keychain 접근성 설정

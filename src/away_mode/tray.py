@@ -80,20 +80,23 @@ class TrayPresentation:
     toggle_text: str
 
 
+_PANEL_LABEL_GUIDE = "모니터 OFF"
+
+
 def presentation_for_mode(mode: Mode) -> TrayPresentation:
     """Return icon, panel label, and menu labels for the given mode."""
     if mode == Mode.REMOTE:
         return TrayPresentation(
             icon_name="preferences-desktop-remote-desktop-symbolic",
-            panel_label="REMOTE",
-            status_text="상태: REMOTE (물리 모니터 OFF)",
-            toggle_text="원격 모드 끄기 (NORMAL로 복귀)",
+            panel_label="모니터 OFF",
+            status_text="모니터 OFF · 가상 화면 사용",
+            toggle_text="모니터 켜기",
         )
     return TrayPresentation(
         icon_name="video-display-symbolic",
-        panel_label="NORMAL",
-        status_text="상태: NORMAL (물리 모니터 ON)",
-        toggle_text="원격 모드 켜기 (REMOTE 전환)",
+        panel_label="모니터 ON",
+        status_text="모니터 ON",
+        toggle_text="모니터 끄기",
     )
 
 
@@ -251,7 +254,7 @@ class _DBusStatusNotifierTray:
                 "/StatusNotifierItem",
                 "org.kde.StatusNotifierItem",
                 "XAyatanaNewLabel",
-                self._GLib.Variant("(ss)", (pres.panel_label, "REMOTE")),
+                self._GLib.Variant("(ss)", (pres.panel_label, _PANEL_LABEL_GUIDE)),
             )
             self._bus.emit_signal(
                 None,
@@ -410,7 +413,7 @@ class TrayIndicator:
             appind.IndicatorCategory.SYSTEM_SERVICES,
         )
         self._indicator.set_status(appind.IndicatorStatus.ACTIVE)
-        self._indicator.set_label(pres.panel_label, "REMOTE")
+        self._indicator.set_label(pres.panel_label, _PANEL_LABEL_GUIDE)
 
         menu = self._gtk.Menu()
 
@@ -461,7 +464,7 @@ class TrayIndicator:
         pres = presentation_for_mode(mode)
         if self._indicator is not None:
             self._indicator.set_icon_full(pres.icon_name, pres.panel_label)
-            self._indicator.set_label(pres.panel_label, "REMOTE")
+            self._indicator.set_label(pres.panel_label, _PANEL_LABEL_GUIDE)
         if self._status_item is not None:
             self._status_item.set_label(pres.status_text)
         if self._toggle_item is not None:

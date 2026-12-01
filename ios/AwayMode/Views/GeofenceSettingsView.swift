@@ -8,14 +8,14 @@ struct GeofenceSettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var draft: GeofenceConfig
     @State private var camera: MapCameraPosition
+    @State private var searching = false
     @State private var error: String?
     @State private var saving = false
 
     init(device: PairingCredentials) {
         self.device = device
         _draft = State(initialValue: device.home)
-        _camera = State(initialValue: device.home.center.map { Self.camera(for: $0, radius: device.home.radius) }
-                         ?? .userLocation(followsHeading: false, fallback: .automatic))
+        _camera = State(initialValue: device.home.center.map { Self.camera(for: $0, radius: device.home.radius) } ?? .automatic)
     }
 
     private static func coordinate(_ point: HomePoint) -> CLLocationCoordinate2D {
@@ -28,29 +28,37 @@ struct GeofenceSettingsView: View {
     var body: some View {
         Form {
             Section {
-                MapReader { proxy in
-                    Map(position: $camera) {
-                        if let point = draft.center {
-                            MapCircle(center: Self.coordinate(point), radius: draft.radius)
-                                .foregroundStyle(.teal.opacity(0.18)).stroke(.teal, lineWidth: 2)
-                            Marker("집", systemImage: "house.fill", coordinate: Self.coordinate(point)).tint(.teal)
-                        }
+                Button {
+                    store.geofences.cancelLocation()
+                    searching = true
+                } label: { Label("주소 검색", systemImage: "magnifyingglass") }
+                Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                    if let point = draft.center {
+                        MapCircle(center: Self.coordinate(point), radius: draft.radius)
+                            .foregroundStyle(.teal.opacity(0.18)).stroke(.teal, lineWidth: 2)
                     }
-                    .frame(height: 220)
-                    .onTapGesture { position in
-                        guard let coord = proxy.convert(position, from: .local) else { return }
-                        draft.center = HomePoint(latitude: coord.latitude, longitude: coord.longitude)
-                    }
-                    .accessibilityLabel("집 위치 지도")
                 }
+                .frame(height: 240)
+                .onMapCameraChange(frequency: .continuous) { context in
+                    guard camera.positionedByUser else { return }
+                    let coordinate = context.camera.centerCoordinate
+                    if store.geofences.locating { store.geofences.cancelLocation() }
+                    if store.geofences.locationError != nil { store.geofences.locationError = nil }
+                    draft.center = HomePoint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+                }
+                .overlay {
+                    Image(systemName: "mappin")
+                        .font(.title.bold()).foregroundStyle(.red)
+                        .shadow(color: .white, radius: 1)
+                        .alignmentGuide(VerticalAlignment.center) { $0[.bottom] }
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .accessibilityLabel("집 위치 지도")
                 .listRowInsets(EdgeInsets())
                 Button {
-                    store.geofences.currentLocation { point in
-                        draft.center = point
-                        camera = Self.camera(for: point, radius: draft.radius)
-                    }
+                    store.geofences.currentLocation(select)
                 } label: {
-                    Label(store.geofences.locating ? "위치 확인 중…" : "현재 위치로 설정", systemImage: "location")
+                    Label(store.geofences.locating ? "현재 위치 확인 중…" : "현재 위치 사용", systemImage: "location")
                 }.disabled(store.geofences.locating)
                 if let locationError = store.geofences.locationError { Text(locationError).font(.caption).foregroundStyle(.red) }
                 VStack {
@@ -58,14 +66,14 @@ struct GeofenceSettingsView: View {
                     Slider(value: $draft.radius, in: GeofenceConfig.radiusRange, step: 10)
                         .accessibilityLabel("집 반경").accessibilityValue("\(Int(draft.radius))미터")
                 }
-            } header: { Text("집 위치") } footer: { Text("지도를 탭해 집 핀을 옮길 수 있습니다.") }
+            } header: { Text("집 위치") } footer: { Text("지도를 끌어 가운데 핀을 집 위치에 맞추세요. 원은 외출과 귀가를 감지하는 범위입니다.") }
             Section {
                 Toggle("위치 자동 전환 사용", isOn: $draft.enabled)
                     .onChange(of: draft.enabled) { _, enabled in
                         if enabled { store.geofences.requestAuthorization() }
                     }
-                Toggle("외출 시 REMOTE 켜기", isOn: $draft.onExit).disabled(!draft.enabled)
-                Toggle("귀가 시 NORMAL 복귀", isOn: $draft.onEntry).disabled(!draft.enabled)
+                Toggle("외출 시 모니터 끄기", isOn: $draft.onExit).disabled(!draft.enabled)
+                Toggle("귀가 시 모니터 켜기", isOn: $draft.onEntry).disabled(!draft.enabled)
                 Toggle("전환 시 알림 받기", isOn: $draft.notify).disabled(!draft.enabled)
             }
             if !store.geofences.canMonitor {
@@ -84,8 +92,11 @@ struct GeofenceSettingsView: View {
                 Section { Text(message).foregroundStyle(.red) }
             }
         }
-        .navigationTitle("위치 자동화")
+        .navigationTitle("자동화 설정")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $searching) {
+            AddressSearchView(near: draft.center, select: select)
+        }
         .onDisappear { store.geofences.cancelLocation() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -101,5 +112,11 @@ struct GeofenceSettingsView: View {
                 }.disabled(saving || (draft.enabled && (draft.center == nil || (!draft.onExit && !draft.onEntry))))
             }
         }
+    }
+
+    private func select(_ point: HomePoint) {
+        store.geofences.locationError = nil
+        draft.center = point
+        camera = Self.camera(for: point, radius: draft.radius)
     }
 }

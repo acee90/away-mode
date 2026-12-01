@@ -2,6 +2,7 @@ import Foundation
 
 enum CommandSource: String, Codable {
     case dashboard = "앱"
+    case widget = "홈 화면 위젯"
     case control = "제어 센터"
     case departure = "외출"
     case arrival = "귀가"
@@ -14,6 +15,12 @@ struct ActivityRecord: Codable, Identifiable {
     let command: PCCommand
     let message: String
     let failed: Bool
+
+    var displayMessage: String {
+        // Older records stored the relay's mode name in these two phrases.
+        message.replacingOccurrences(of: "\(command.mode.rawValue) 모드", with: "\(command.mode.label) 상태")
+            .replacingOccurrences(of: "\(command.mode.rawValue) 상태", with: "\(command.mode.label) 상태")
+    }
 
     init(source: CommandSource, command: PCCommand, message: String, failed: Bool = false) {
         id = UUID()

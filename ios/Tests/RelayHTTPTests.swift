@@ -80,8 +80,8 @@ final class RelayHTTPTests: XCTestCase {
     }
 
     func testCommandAcknowledgementMustMatchAction() async throws {
-        try await api.command(.on, device: device("pc"))
-        do { try await api.command(.on, device: device("bad-ack")); XCTFail("expected invalid response") }
+        try await api.command(.turnMonitorOff, device: device("pc"))
+        do { try await api.command(.turnMonitorOff, device: device("bad-ack")); XCTFail("expected invalid response") }
         catch { XCTAssertEqual(error as? RelayError, .invalidResponse) }
     }
 
@@ -89,7 +89,7 @@ final class RelayHTTPTests: XCTestCase {
         for (device, expected) in [(device("offline"), RelayError.offline), (device("pc", token: "revoked"), .unauthorized)] {
             do {
                 try await RelayHTTPClient.retryTransient(sleep: { _ in XCTFail("unexpected retry") }) {
-                    try await self.api.command(.on, device: device)
+                    try await self.api.command(.turnMonitorOff, device: device)
                 }
                 XCTFail("expected command rejection")
             } catch { XCTAssertEqual(error as? RelayError, expected) }
@@ -99,15 +99,15 @@ final class RelayHTTPTests: XCTestCase {
     func testStatusPreservesOfflineLastState() async throws {
         let state = try await api.status(for: device("pc"))
         XCTAssertFalse(state.deviceOnline)
-        XCTAssertEqual(state.mode, .remote)
+        XCTAssertEqual(state.mode, .off)
         XCTAssertEqual(state.lastReason, "relay")
         XCTAssertNotNil(state.changedDate)
     }
 
     func testConfirmationRequiresAnOnlinePCReportingTheRequestedMode() async {
-        let online = await api.confirm(.on, device: device("online"))
-        let offline = await api.confirm(.on, device: device("pc"))
-        let unchanged = await api.confirm(.off, device: device("online"))
+        let online = await api.confirm(.turnMonitorOff, device: device("online"))
+        let offline = await api.confirm(.turnMonitorOff, device: device("pc"))
+        let unchanged = await api.confirm(.turnMonitorOn, device: device("online"))
         XCTAssertTrue(online)
         XCTAssertFalse(offline)
         XCTAssertFalse(unchanged)
@@ -117,9 +117,9 @@ final class RelayHTTPTests: XCTestCase {
         let legacy = device("legacy")
         let state = try await api.status(for: legacy) { received, _ in
             XCTAssertEqual(received, legacy)
-            return DeviceState(deviceOnline: true, mode: .normal, lastReason: "relay", lastChangedAt: "")
+            return DeviceState(deviceOnline: true, mode: .on, lastReason: "relay", lastChangedAt: "")
         }
-        XCTAssertEqual(state.mode, .normal)
+        XCTAssertEqual(state.mode, .on)
         do {
             _ = try await api.status(for: device("pc", token: "revoked")) { _, _ in
                 XCTFail("unauthorized request fell back")

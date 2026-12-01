@@ -34,7 +34,7 @@ run_sudo() {
   fi
 }
 
-echo "[1/4] Restoring NORMAL display state and stopping service..."
+echo "[1/4] Turning the physical monitor ON and stopping the service..."
 if command -v away-mode >/dev/null 2>&1; then
   away-mode off 2>/dev/null || true
 elif [ -x "${HOME}/.local/bin/away-mode" ]; then

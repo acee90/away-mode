@@ -112,7 +112,7 @@ struct RelayHTTPClient {
                         try await Task.sleep(for: delay)
                         let state = try await status(for: device)
                         guard state.deviceOnline else { return false }
-                        if state.mode == command.mode { return true }
+                        if state.hasReport, state.mode == command.mode { return true }
                     } catch { return false }
                 }
                 return false

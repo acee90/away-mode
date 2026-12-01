@@ -1,6 +1,6 @@
 ---
 name: away-mode
-description: Control Ubuntu Desktop remote mode (NORMAL vs REMOTE), turning off physical monitors and switching to a virtual primary display before/after remote work via MCP, SSH, or Tailscale Webhook.
+description: Turn an Ubuntu PC's physical monitor on or off and switch to a virtual display for remote work via MCP, SSH, or Tailscale Webhook.
 ---
 
 # away-mode Remote Control Skill
@@ -9,19 +9,19 @@ Use this skill when an AI agent (Claude, Gemini, GPT) or remote user needs to co
 
 ## Available Operations
 
-1. **Check current state (`NORMAL` or `REMOTE`)**
+1. **Check monitor power** (`NORMAL` means monitor ON, `REMOTE` means monitor OFF)
    - MCP tool: `away_mode_status`
    - Local / inside-SSH CLI: `away-mode status`
    - Remote SSH CLI: `away-mode --ssh <user>@<host> status`
    - Tailscale / HTTP: `away-mode --url http://<tailscale-ip>:8765 --token <X_TOKEN> status`
 
-2. **Enable Remote Mode (`REMOTE`)** — activates virtual primary display, turns off physical monitor, prevents OS suspend
+2. **Turn the monitor OFF**. The PC uses the virtual display and can prevent sleep.
    - MCP tool: `away_mode_on`
    - Local / inside-SSH CLI: `away-mode on`
    - Remote SSH CLI: `away-mode --ssh <user>@<host> on`
    - Tailscale / HTTP: `away-mode --url http://<tailscale-ip>:8765 --token <X_TOKEN> on`
 
-3. **Restore Normal Mode (`NORMAL`)** — re-enables physical monitor as primary, disables virtual display, restores sleep policy
+3. **Turn the monitor ON**. The physical monitor becomes the primary display and the PC restores its sleep policy.
    - MCP tool: `away_mode_off`
    - Local / inside-SSH CLI: `away-mode off`
    - Remote SSH CLI: `away-mode --ssh <user>@<host> off`

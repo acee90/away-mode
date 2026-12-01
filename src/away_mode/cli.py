@@ -54,7 +54,7 @@ def _cmd_init_config(config_path: Path) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="away-mode",
-        description="Ubuntu remote control mode & physical monitor failsafe CLI",
+        description="Control an Ubuntu PC's physical monitor and virtual display",
     )
     parser.add_argument("-c", "--config", help="Path to config.toml")
     parser.add_argument("--url", help="Remote server URL (e.g. http://100.x.y.z:8765)")
@@ -63,10 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
 
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("on", help="Switch to REMOTE mode (virtual primary, physical monitor OFF)")
-    sub.add_parser("off", help="Switch to NORMAL mode (physical monitor primary, virtual OFF)")
-    sub.add_parser("toggle", help="Toggle between NORMAL and REMOTE mode")
-    sub.add_parser("status", help="Show current mode status")
+    sub.add_parser("on", help="Enable Away Mode: turn the monitor OFF and use a virtual display")
+    sub.add_parser("off", help="End Away Mode: turn the monitor ON and restore its display")
+    sub.add_parser("toggle", help="Turn the physical monitor on or off")
+    sub.add_parser("status", help="Show the display state and last change")
     sub.add_parser("daemon", help="Run the background away-mode server daemon")
     sub.add_parser("gui", help="Open Settings & Control GUI window")
     pair_parser = sub.add_parser("pair", help="Generate a 6-digit pairing code & QR for client apps")
