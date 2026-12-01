@@ -396,12 +396,16 @@ class TrayIndicator:
             logger.info("No GUI display environment; skipping top bar tray indicator")
             return
 
+        # Prefer pure-DBus StatusNotifierItem so monitor hot-swap / Wayland reconfiguration
+        # never triggers a fatal GDK "Error reading events from display" exit in the daemon.
+        dbus_tray = _DBusStatusNotifierTray(self._state_manager)
+        dbus_tray.update_relay_status(self._relay_connected, self._client_count)
+        if dbus_tray.start():
+            self._dbus_tray = dbus_tray
+            return
+
         loaded = _load_appindicator()
         if loaded is None:
-            dbus_tray = _DBusStatusNotifierTray(self._state_manager)
-            dbus_tray.update_relay_status(self._relay_connected, self._client_count)
-            if dbus_tray.start():
-                self._dbus_tray = dbus_tray
             return
 
         self._gtk, self._glib, appind = loaded
