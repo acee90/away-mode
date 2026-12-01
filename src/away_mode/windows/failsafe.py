@@ -20,6 +20,8 @@ from away_mode.failsafe import (
 logger = logging.getLogger(__name__)
 
 WM_INPUT = 0x00FF
+WM_POWERBROADCAST = 0x0218
+PBT_POWERSETTINGCHANGE = 0x8013
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
 HWND_MESSAGE = -3
@@ -68,9 +70,15 @@ def is_physical_win_device_name(dev_name: str) -> bool:
 class WindowsFailsafeMonitor:
     """Monitors physical mouse/keyboard via Win32 Raw Input, ignoring injected SendInput."""
 
-    def __init__(self, cfg: FailsafeConfig, on_trigger: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        cfg: FailsafeConfig,
+        on_trigger: Callable[[str], None],
+        should_sync_dpms_wake: Callable[[], bool] | None = None,
+    ) -> None:
         self._cfg = cfg
         self._on_trigger = on_trigger
+        self._should_sync_dpms_wake = should_sync_dpms_wake or (lambda: False)
         self._thread: threading.Thread | None = None
         self._hwnd: int | None = None
         self._stop_event = threading.Event()
@@ -179,7 +187,18 @@ class WindowsFailsafeMonitor:
         WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
+            if msg == WM_POWERBROADCAST and wparam == PBT_POWERSETTINGCHANGE and lparam:
+                # POWERBROADCAST_SETTING: GUID (16B), DWORD DataLength (4B), UCHAR Data[1]
+                data_val = ctypes.c_uint32.from_address(lparam + 20).value
+                if data_val == 1 and self._should_sync_dpms_wake():
+                    logger.info("Windows display woke up (GUID_CONSOLE_DISPLAY_STATE=1); syncing state to NORMAL")
+                    self._on_trigger("display_woke_to_normal")
+                return 1
             if msg == WM_INPUT:
+                if self._should_sync_dpms_wake():
+                    logger.info("Input detected while in SC_MONITORPOWER mode; syncing state to NORMAL")
+                    self._on_trigger("display_woke_to_normal")
+                    return 0
                 size = wintypes.UINT(0)
                 user32.GetRawInputData(lparam, RID_INPUT, None, ctypes.byref(size), ctypes.sizeof(RAWINPUTHEADER))
                 if size.value > 0:
@@ -246,7 +265,22 @@ class WindowsFailsafeMonitor:
         )
         user32.RegisterRawInputDevices(devices, 2, ctypes.sizeof(RAWINPUTDEVICE))
 
+        # Subscribe to GUID_CONSOLE_DISPLAY_STATE {6FE69556-704A-47A0-8F24-C28D936FDA47}
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        disp_guid = GUID(0x6FE69556, 0x704A, 0x47A0, (ctypes.c_ubyte * 8)(0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47))
+        h_power_notify = user32.RegisterPowerSettingNotification(hwnd, ctypes.byref(disp_guid), 0)
+
         msg_struct = wintypes.MSG()
         while not self._stop_event.is_set() and user32.GetMessageW(ctypes.byref(msg_struct), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg_struct))
             user32.DispatchMessageW(ctypes.byref(msg_struct))
+
+        if h_power_notify:
+            user32.UnregisterPowerSettingNotification(h_power_notify)

@@ -6,6 +6,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 from away_mode.config import Config, default_socket_path
@@ -38,6 +39,11 @@ class AwayModeDaemon:
             self._failsafe = WindowsFailsafeMonitor(
                 cfg=cfg.failsafe,
                 on_trigger=self._handle_failsafe_trigger,
+                should_sync_dpms_wake=lambda: (
+                    self._state.mode == Mode.REMOTE
+                    and getattr(self._display, "using_dpms_fallback", False)
+                    and (time.monotonic() - getattr(self._display, "dpms_entered_at", 0.0)) > 2.0
+                ),
             )
             self._unix_server = None
             self._tray = WindowsTrayIndicator(cfg=cfg.tray, state_manager=self._state)

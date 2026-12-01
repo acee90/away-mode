@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -149,6 +150,15 @@ class WindowsDisplayBackend:
         self._cfg = cfg
         self._saved_physical: list[WinDisplayDevice] = []
         self._using_dpms_fallback = False
+        self._dpms_entered_at = 0.0
+
+    @property
+    def using_dpms_fallback(self) -> bool:
+        return self._using_dpms_fallback
+
+    @property
+    def dpms_entered_at(self) -> float:
+        return self._dpms_entered_at
 
     def _set_monitor_power(self, state: int) -> None:
         if sys.platform != "win32":
@@ -257,6 +267,7 @@ class WindowsDisplayBackend:
         if virtual is None:
             logger.info("No virtual display driver found; turning off monitor via Windows SC_MONITORPOWER")
             self._using_dpms_fallback = True
+            self._dpms_entered_at = time.monotonic()
             self._set_monitor_power(MONITOR_OFF)
             return
 

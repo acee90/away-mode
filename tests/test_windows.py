@@ -70,7 +70,9 @@ class TestWindowsBackend(unittest.TestCase):
             patch.object(backend, "_set_monitor_power", side_effect=power_calls.append),
         ):
             backend.enter_remote()
+            self.assertTrue(backend.using_dpms_fallback)
             backend.enter_normal()
+            self.assertFalse(backend.using_dpms_fallback)
         self.assertEqual(power_calls, [2, -1])
 
     def test_windows_power_and_failsafe_instantiation(self) -> None:
