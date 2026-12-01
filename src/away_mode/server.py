@@ -263,12 +263,14 @@ class _UnixControlHandler(socketserver.StreamRequestHandler):
         self.wfile.flush()
 
 
-class _ThreadingUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
+if hasattr(socketserver, "UnixStreamServer"):
 
-    def __init__(self, server_address: str, state_manager: StateManager) -> None:
-        self.state_manager = state_manager
-        super().__init__(server_address, _UnixControlHandler)
+    class _ThreadingUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+        def __init__(self, server_address: str, state_manager: StateManager) -> None:
+            self.state_manager = state_manager
+            super().__init__(server_address, _UnixControlHandler)
 
 
 class UnixControlServer:
@@ -277,7 +279,7 @@ class UnixControlServer:
     def __init__(self, socket_path: Path, state_manager: StateManager) -> None:
         self._socket_path = Path(socket_path)
         self._state_manager = state_manager
-        self._server: _ThreadingUnixServer | None = None
+        self._server = None
         self._thread: threading.Thread | None = None
 
     @property
@@ -285,6 +287,8 @@ class UnixControlServer:
         return self._socket_path
 
     def start(self) -> None:
+        if not hasattr(socketserver, "UnixStreamServer"):
+            raise RuntimeError("UnixControlServer is not supported on this platform")
         self._socket_path.parent.mkdir(parents=True, exist_ok=True)
         if self._socket_path.exists():
             self._socket_path.unlink()

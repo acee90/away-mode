@@ -143,9 +143,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(config_path)
 
     if args.command == "daemon":
-        from away_mode.daemon import AwayModeDaemon
-
         try:
+            from away_mode.daemon import AwayModeDaemon
+
             daemon = AwayModeDaemon(cfg)
             daemon.run_forever()
         except Exception:
