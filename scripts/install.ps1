@@ -10,33 +10,49 @@ $ConfigDir = Join-Path $env:APPDATA "away-mode"
 $ConfigPath = Join-Path $ConfigDir "config.toml"
 
 Write-Host "[1/5] Checking Python 3..."
-$PythonExe = $null
-$PythonwExe = $null
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $ver = & python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    if ($ver -and ([version]$ver -ge [version]"3.10")) {
-        $PythonExe = (Get-Command python).Source
+function Find-RealPython {
+    # 1. Check py launcher
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        $exe = (& py -3 -c "import sys; print(sys.executable)" 2>$null)
+        if ($exe -and (Test-Path $exe.Trim()) -and ($exe -notlike "*\WindowsApps\*")) {
+            $ver = & $exe.Trim() -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+            if ($ver -and ([version]$ver -ge [version]"3.10")) { return $exe.Trim() }
+        }
     }
-}
-if (-not $PythonExe -and (Get-Command py -ErrorAction SilentlyContinue)) {
-    $ver = & py -3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    if ($ver -and ([version]$ver -ge [version]"3.10")) {
-        $PythonExe = (& py -3 -c "import sys; print(sys.executable)").Trim()
+    # 2. Check PATH (excluding Microsoft Store WindowsApps stub)
+    foreach ($cmd in (Get-Command python -All -ErrorAction SilentlyContinue)) {
+        if ($cmd.Source -and ($cmd.Source -notlike "*\WindowsApps\*")) {
+            $ver = & $cmd.Source -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+            if ($ver -and ([version]$ver -ge [version]"3.10")) { return $cmd.Source }
+        }
     }
+    # 3. Check standard Python install directories
+    $candidates = @(
+        "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe",
+        "$env:ProgramFiles\Python3*\python.exe"
+    )
+    foreach ($pattern in $candidates) {
+        foreach ($p in (Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)) {
+            $ver = & $p.FullName -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+            if ($ver -and ([version]$ver -ge [version]"3.10")) { return $p.FullName }
+        }
+    }
+    return $null
 }
+
+$PythonExe = Find-RealPython
 if (-not $PythonExe) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "Installing Python 3.12 via winget..."
         winget install -e --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements | Out-Null
         $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
-        if (Get-Command python -ErrorAction SilentlyContinue) {
-            $PythonExe = (Get-Command python).Source
-        }
+        $PythonExe = Find-RealPython
     }
 }
 if (-not $PythonExe) {
     throw "Python 3.10+ is required. Please install Python from https://www.python.org/ and re-run."
 }
+Write-Host "Using Python: $PythonExe"
 $PythonwCandidate = Join-Path (Split-Path $PythonExe) "pythonw.exe"
 $PythonwExe = if (Test-Path $PythonwCandidate) { $PythonwCandidate } else { $PythonExe }
 
