@@ -30,13 +30,21 @@ struct UsageView: View {
                             chart(summary)
                             if let selection, let bucket = summary.buckets.first(where: { $0.id <= selection && selection < $0.interval.end }) {
                                 Text("\(bucketLabel(bucket)) · \(bucket.seconds.map { MonitorOffSession(seconds: $0).clockText } ?? "기록 없음")")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }.usageCard()
-                        VStack(spacing: 10) {
-                            LabeledContent("예상 절감량", value: summary.savings.energyText)
-                            LabeledContent("예상 절감액", value: summary.savings.costText)
-                        }.usageCard()
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("예상 절감량").font(.subheadline).foregroundStyle(.secondary)
+                                Text(summary.savings.energyText)
+                                    .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
+                            }.usageCard()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("예상 절감액").font(.subheadline).foregroundStyle(.secondary)
+                                Text(summary.savings.costText)
+                                    .font(.system(.title2, design: .rounded, weight: .bold)).monospacedDigit()
+                            }.usageCard()
+                        }
                         Text("모니터 1대 · \(MonitorOffSession.watts) W · 1 kWh당 \(MonitorOffSession.wonPerKWh)원 기준")
                             .font(.caption).foregroundStyle(.secondary)
                         Text(usage.recordedOnPhone == true
@@ -52,7 +60,7 @@ struct UsageView: View {
         }
         .contentMargins(.horizontal, 18, for: .scrollContent)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("절감 통계")
+        .navigationTitle("절약 기록")
     }
 
     private func bucketLabel(_ bucket: UsageBucket) -> String {

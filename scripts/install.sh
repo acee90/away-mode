@@ -102,6 +102,10 @@ EOF
 chmod +x "${BIN_DIR}/away-mode-mcp"
 
 echo "[3/6] Initializing configuration..."
+FIRST_INSTALL=0
+if [ ! -f "${CONFIG_PATH}" ]; then
+  FIRST_INSTALL=1
+fi
 "${BIN_DIR}/away-mode" init-config
 if [ -n "${AWAY_MODE_RELAY_URL:-}" ] && [ -f "${CONFIG_PATH}" ]; then
   python3 - "${CONFIG_PATH}" "${AWAY_MODE_RELAY_URL}" <<'PYEOF'
@@ -198,3 +202,8 @@ echo ""
 echo "away-mode installed and running!"
 echo "Check status : systemctl --user status away-mode.service"
 echo "Pair device  : away-mode pair"
+if [ "${FIRST_INSTALL}" -eq 1 ]; then
+  echo ""
+  echo "Generating initial pairing QR & code..."
+  "${BIN_DIR}/away-mode" pair || true
+fi

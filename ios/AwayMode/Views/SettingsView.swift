@@ -31,6 +31,9 @@ struct SettingsView: View {
                             renaming = true
                         }
                         .font(.subheadline)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(minHeight: 44)
                         .accessibilityLabel("\(pc.name) 이름 변경")
                     }
                     .buttonStyle(.borderless)

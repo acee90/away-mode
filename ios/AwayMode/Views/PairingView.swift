@@ -14,7 +14,7 @@ struct PairingView: View {
     var body: some View {
         Form {
             Section {
-                Label("우분투 PC 연결", systemImage: "desktopcomputer")
+                Label("PC 연결", systemImage: "desktopcomputer")
                     .font(.title2.bold())
                     .padding(.vertical, 4)
                 Text("PC의 트레이에서 ‘기기 연결’을 열거나 터미널에서 away-mode pair를 실행하세요.")

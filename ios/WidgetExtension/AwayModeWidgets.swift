@@ -20,7 +20,7 @@ private struct StatusEntry: TimelineEntry {
 
 private struct StatusProvider: TimelineProvider {
     func placeholder(in context: Context) -> StatusEntry {
-        StatusEntry(date: .now, name: "집 우분투",
+        StatusEntry(date: .now, name: "서재 PC",
                     state: DeviceState(deviceOnline: true, mode: .on, lastReason: "relay", lastChangedAt: ""),
                     message: nil, deviceID: "preview")
     }
@@ -112,7 +112,7 @@ private struct StatusWidgetView: View {
                 HStack(spacing: 4) {
                     if let session = state.offSession(at: entry.date) {
                         Text("꺼진 지 ") + clock(session, running: true)
-                    } else { Text(state.deviceOnline ? "PC 온라인" : "오프라인 · 마지막 상태") }
+                    } else { Text(state.deviceOnline ? "온라인" : "오프라인 · 마지막 상태") }
 
                 }
                 .font(.caption).lineLimit(1).minimumScaleFactor(0.8)
@@ -153,7 +153,7 @@ private struct MonitorControlWidget: ControlWidget {
     }
 
     struct Provider: ControlValueProvider {
-        var previewValue: Value { Value(deviceID: "", name: "집 우분투", monitorOn: true) }
+        var previewValue: Value { Value(deviceID: "", name: "서재 PC", monitorOn: true) }
 
         func currentValue() async throws -> Value {
             guard let device = try KeychainStore().load().selected else { throw RelayError.noDevice }

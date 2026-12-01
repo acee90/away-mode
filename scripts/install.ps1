@@ -103,6 +103,7 @@ if ($UserPath -notlike "*$BinDir*") {
 }
 
 Write-Host "[4/5] Initializing configuration..."
+$FirstInstall = -not (Test-Path $ConfigPath)
 & (Join-Path $BinDir "away-mode.cmd") init-config
 if ($env:AWAY_MODE_RELAY_URL -and (Test-Path $ConfigPath)) {
     $RelayUrl = $env:AWAY_MODE_RELAY_URL.Trim()
@@ -150,6 +151,15 @@ Write-Host ""
 if ($DaemonReady) {
     Write-Host "away-mode installed and running!" -ForegroundColor Green
     Write-Host "Pair device : away-mode pair"
+    if ($FirstInstall) {
+        Write-Host ""
+        Write-Host "Generating initial pairing QR & code..."
+        try {
+            & (Join-Path $BinDir "away-mode.cmd") pair
+        } catch {
+            Write-Host "Could not generate pairing code automatically. Run 'away-mode pair' later." -ForegroundColor Yellow
+        }
+    }
 } else {
     Write-Host "away-mode installed, but daemon did not respond on 127.0.0.1:8765." -ForegroundColor Yellow
     $LogFile = Join-Path $InstallBase "daemon.log"

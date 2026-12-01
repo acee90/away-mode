@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Away Mode · iOS 디자인 미리보기</title>
 <style>
-  *{box-sizing:border-box} :root{color-scheme:light;--ink:#101828;--sub:#5a6270;--sea:#007b88;--foam:#16cfca;--line:#dce0e7;--paper:#f2f2f7;--face:#fff}
+  *{box-sizing:border-box} :root{color-scheme:light;--ink:#101828;--sub:#5a6270;--sea:#007380;--foam:#16cfca;--line:#dce0e7;--paper:#f2f2f7;--face:#fff}
   body{margin:0;background:#fafafb;color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
   h1,h2,h3,p,figure{margin:0} button{font:inherit;cursor:pointer} button:focus-visible{outline:3px solid #3588ba;outline-offset:3px} [hidden]{display:none!important}
   .page{max-width:860px;margin:0 auto;padding:30px 24px 42px}.bar,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.bar{margin-bottom:24px}
   .brand{display:flex;align-items:center;gap:9px;font-weight:700}.brand img{width:32px;border-radius:9px}.note,.sub{color:var(--sub);font-size:.87rem}
   .workspace{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:start}
   .screen{background:var(--paper);border:1px solid var(--line);border-radius:30px;padding:22px 19px 24px;box-shadow:none;min-width:0}
-  .head{padding-bottom:16px}.head h1{font-size:1.9rem;letter-spacing:-.05em}.head .sub{font-weight:600}
+  .head{padding-bottom:16px}.head h1{font-size:1.9rem;letter-spacing:-.025em}.head .sub{font-weight:600}
   .hero,.widget{background:#101b2d;color:#f6f8fb;border-radius:22px}.hero{padding:10px 20px 0}
   .online{font-size:.83rem;font-weight:650;color:var(--foam)}.online:before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:#12c8bb}
-  .state{font-size:1.2rem;font-weight:700;line-height:1.2;letter-spacing:-.045em;white-space:nowrap}
+  .state{font-size:1.2rem;font-weight:700;line-height:1.2;letter-spacing:-.02em;white-space:nowrap}
   .hero .center{text-align:center;padding:0 0 16px}.monitor{position:relative;width:min(174px,100%);margin:0 auto 8px;isolation:isolate}
   .monitor img{width:100%;height:auto;display:block}.monitor .light{position:absolute;inset:0;opacity:0}
   .hero[data-on=true] .light{opacity:1}
@@ -35,23 +35,25 @@
   .power-switch input:checked + .power-track:before{inset-inline-start:calc(100% - 48px)}
   .power-switch input:focus-visible + .power-track{outline:3px solid #c7f6ff;outline-offset:3px}
   @media(prefers-reduced-motion:no-preference){.power-track:before{transition:inset-inline-start .22s ease}.power-track{transition:background-color .15s ease-out,scale .15s ease-out}.power-switch input:enabled:active + .power-track{scale:.96}}
-  .ticker{display:flex;align-items:center;gap:9px;width:100%;height:46px;border:0;border-top:1px solid #ffffff30;background:none;color:#bbc7d4;text-align:start;padding:0;font-size:.8rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .ticker{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;width:100%;min-height:46px;border:0;border-top:1px solid #ffffff30;background:none;color:#bbc7d4;text-align:start;padding:8px 0;font-size:.82rem;font-variant-numeric:tabular-nums}
   .tiny-chart{display:inline-flex;align-items:end;gap:2px;height:12px;flex:none}.tiny-chart i{width:3px;border-radius:2px;background:#16cfca;height:6px}.tiny-chart i:nth-child(2){height:11px}.tiny-chart i:last-child{height:8px}
   .ticker .measure{color:#f6f8fb;font-weight:650}.chevron{margin-left:auto;font-size:1.1rem;line-height:1}
-  .hero small,.widget small{color:#bbc7d4}.big{font-size:1.55rem;font-weight:700;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+  .hero small,.widget small{color:#bbc7d4}.big{font-size:1.55rem;font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
   .surface{border-radius:19px;background:var(--face);padding:17px;margin-top:14px}
-  .surface h2,.side h2{font-size:1.06rem;letter-spacing:-.03em}.surface .big{margin:5px 0 0}.back{color:var(--sea);border:0;background:transparent;font-size:.9rem;font-weight:650}
-  .place{display:flex;align-items:center;gap:12px}.house{font-size:1.6rem;color:var(--sea)}.back{padding:0 0 10px}.seg{display:flex;padding:3px;background:#e4e6ec;border-radius:12px;margin:13px 0}
+  .surface h2,.side h2{font-size:1.06rem;letter-spacing:-.02em}.surface .big{margin:5px 0 0}.back{color:var(--sea);border:0;background:transparent;font-size:.9rem;font-weight:650}
+  .place{display:flex;align-items:center;gap:12px}.place .chevron{color:var(--sub)}.house{font-size:1.6rem;color:var(--sea)}.back{padding:0 0 10px}.seg{display:flex;padding:3px;background:#e4e6ec;border-radius:12px;margin:13px 0}
   .seg button{flex:1;background:transparent;border:0;padding:7px;border-radius:9px;color:var(--sub)}.seg button[aria-pressed=true]{background:white;color:var(--ink);font-weight:700}
-  .barchart{height:128px;display:flex;align-items:stretch;border-bottom:1px solid var(--line);margin:9px 0 4px;background:repeating-linear-gradient(to top,transparent,transparent 39px,var(--line) 40px)}
-  .barchart button{display:flex;align-items:end;justify-content:center;flex:1;min-width:0;padding:0 1px;border:0;background:transparent}
-  .barchart .fill{width:72%;max-width:27px;background:#38adba;border-radius:4px 4px 0 0}.barchart button[aria-pressed=true] .fill{background:#007b88}
-  .axis{display:flex;justify-content:space-between;color:var(--sub);font-size:.73rem}.detail{font-size:.86rem;margin:9px 0 0;color:var(--sea)}
-  .metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metrics .big{font-size:1.3rem}.basis{margin-top:10px;color:var(--sub);font-size:.78rem}
+  .chart-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.chart-unit{font-size:.75rem;color:var(--sub)}
+  .barchart{height:120px;display:flex;align-items:stretch;border-bottom:1px solid var(--line);margin:9px 0 4px;background:repeating-linear-gradient(to top,transparent,transparent 39px,var(--line) 40px);touch-action:none;cursor:pointer;user-select:none}
+  .barchart:focus-visible{outline:3px solid #3588ba;outline-offset:3px;border-radius:4px}
+  .barchart .bar{display:flex;align-items:end;justify-content:center;flex:1;min-width:0;padding:0 1px}
+  .barchart .fill{width:72%;max-width:27px;background:#2094a1;border-radius:4px 4px 0 0}.barchart .bar[data-selected=true] .fill{background:var(--sea)}
+  .axis{display:flex;justify-content:space-between;color:var(--sub);font-size:.75rem}.detail{font-size:.86rem;margin:9px 0 0;color:var(--sea);font-variant-numeric:tabular-nums}
+  .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.metrics .big{font-size:1.3rem}.basis{margin-top:10px;color:var(--sub);font-size:.78rem}
   .side{display:grid;gap:19px;padding-top:7px}.side section{min-width:0}.icon{display:block;width:76px;height:76px;border-radius:18px;margin-top:10px}
   .widget{margin-top:10px;padding:9px 15px 13px;display:flex;flex-direction:column;justify-content:space-between;gap:4px;white-space:nowrap}
   .widget.small{width:min(100%,160px);min-height:158px}.widget.wide{max-width:345px;min-height:158px}
-  .widget .value{font-size:1.23rem;font-weight:700;letter-spacing:-.03em}.widget .caption{font-size:.76rem;color:#bbc7d4}.widget small{font-size:.69rem}
+  .widget .value{font-size:1.23rem;font-weight:700;letter-spacing:-.02em}.widget .caption{font-size:.76rem;color:#bbc7d4}.widget small{font-size:.75rem}
   .widget .name{font-size:.84rem;overflow:hidden;text-overflow:ellipsis}.widget .row{gap:4px}.widget .switch{min-width:44px}.widget .track{width:39px;height:24px}.widget .track:before{width:18px;height:18px}.widget input:checked + .track:before{transform:translateX(15px)}
   .widget .summary{display:flex;align-items:center;gap:7px;border-top:1px solid #ffffff30;padding-top:7px;margin-top:3px;font-size:.75rem;color:#bbc7d4;font-variant-numeric:tabular-nums}
   @media(max-width:610px){.page{padding:15px 12px 30px}.workspace{grid-template-columns:1fr;max-width:425px;margin:auto}.bar{max-width:425px;margin:0 auto 13px}.side{padding:0 5px}.screen{padding:19px 14px}.bar .note{font-size:.76rem}}
@@ -66,7 +68,7 @@
       <div id="home">
         <div class="head"><h1>서재 PC</h1></div>
         <section class="hero" id="monitorCard" data-on="false" aria-label="모니터 전원">
-          <p class="online">PC 온라인</p>
+          <p class="online">온라인</p>
           <div class="center">
             <div class="monitor" aria-hidden="true">
               <img src="../../ios/AwayMode/Assets.xcassets/MonitorBody.imageset/monitor-body.svg" width="240" height="132" alt="">
@@ -80,18 +82,18 @@
               </span>
             </div>
           </div>
-          <button class="ticker" type="button" id="statsLink" aria-label="절감 통계 보기">
+          <button class="ticker" type="button" id="statsLink" aria-label="절약 기록 보기">
             <span class="tiny-chart" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span>오늘 절감</span><strong id="homeTotal">05:12:30</strong><span>·</span><span class="measure" id="tickerMetric" aria-hidden="true">156 Wh</span><span class="chevron" aria-hidden="true">›</span>
+            <span id="homeLabel">꺼진 지</span><strong id="homeTotal">02:12:30</strong><span>·</span><span class="measure" id="tickerMetric" aria-hidden="true">66 Wh</span><span class="chevron" aria-hidden="true">›</span>
           </button>
         </section>
-        <div class="surface place"><span aria-hidden="true" class="house">⌂</span><div><h2>자동화 설정</h2><p class="sub">외출 시 끄기 · 귀가 시 켜기</p></div></div>
+        <div class="surface place"><span aria-hidden="true" class="house">⌂</span><div><h2>자동화 설정</h2><p class="sub">켜짐 · 반경 150m · 외출 시 끄기</p></div><span class="chevron" aria-hidden="true">›</span></div>
       </div>
       <div id="stats" hidden>
-        <button id="back" type="button" class="back">‹ 서재 PC</button><div class="head"><h1>절감 통계</h1></div>
+        <button id="back" type="button" class="back">‹ 서재 PC</button><div class="head"><h1>절약 기록</h1></div>
         <div class="seg" role="group" aria-label="통계 기간"><button id="day" type="button" aria-pressed="true">일간</button><button id="week" type="button" aria-pressed="false">주간</button></div>
-        <p class="sub" id="period"></p><section class="surface"><h2>모니터를 끈 시간</h2><p class="big" id="total"></p>
-          <div id="bars" class="barchart" role="group" aria-label="막대를 선택해 구간별 꺼진 시간 확인"></div><div class="axis" id="axis"></div>
+        <p class="sub" id="period"></p><section class="surface"><div class="chart-head"><h2>모니터를 끈 시간</h2><span id="chartUnit" class="chart-unit"></span></div><p class="big" id="total"></p>
+          <div id="bars" class="barchart" role="slider" tabindex="0" aria-label="구간별 꺼진 시간 선택"></div><div class="axis" id="axis"></div>
           <p id="detail" class="detail" aria-live="polite"></p>
         </section>
         <div class="metrics"><div class="surface"><p class="sub">예상 절감량</p><p class="big" id="energy"></p></div><div class="surface"><p class="sub">예상 절감액</p><p class="big" id="cost"></p></div></div>
@@ -138,11 +140,16 @@
     $('monitorCard').dataset.on=String(!off);
     document.querySelectorAll('.switch input').forEach(input=>input.checked=!off);
     document.querySelectorAll('.widgetState').forEach(el=>el.textContent=label);
-    document.querySelectorAll('.widgetSession').forEach(el=>el.textContent=off?'꺼진 지 '+clock(current+elapsed()):'PC 온라인');
-    const total=banked+elapsed();
-    $('homeTotal').textContent=$('widgetTotal').textContent=clock(total);
-    $('tickerMetric').textContent=$('widgetEnergy').textContent=metricIndex ? '약 '+cost(total/60) : energy(total/60);
-    $('statsLink').setAttribute('aria-label','오늘 절감 '+clock(total)+', '+energy(total/60)+', 약 '+cost(total/60)+'. 통계 보기');
+    document.querySelectorAll('.widgetSession').forEach(el=>el.textContent=off?'꺼진 지 '+clock(current+elapsed()):'온라인');
+    const total=banked+elapsed(), session=current+elapsed(), homeSeconds=off?session:total;
+    $('homeLabel').textContent=off?'꺼진 지':'오늘 누적';
+    $('homeTotal').textContent=clock(homeSeconds);
+    $('widgetTotal').textContent=clock(total);
+    const homeMetric=metricIndex ? '약 '+cost(homeSeconds/60) : energy(homeSeconds/60);
+    const widgetMetric=metricIndex ? '약 '+cost(total/60) : energy(total/60);
+    $('tickerMetric').textContent=homeMetric;
+    $('widgetEnergy').textContent=widgetMetric;
+    $('statsLink').setAttribute('aria-label',(off?'꺼진 지 ':'오늘 누적 ')+clock(homeSeconds)+', '+energy(homeSeconds/60)+', 약 '+cost(homeSeconds/60)+'. 절약 기록 보기');
   }
   let metricIndex=0;
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -157,26 +164,52 @@
   window.setInterval(rotateMetric,4000);
   window.setInterval(status,1000);
   function showStats(open) { $('home').hidden=open; $('stats').hidden=!open; (open?$('back'):$('statsLink')).focus(); if(open) chart(); }
+  let chartItems=[];
+  function selectBar(index) {
+    if (!chartItems.length) return;
+    selected=Math.max(0,Math.min(chartItems.length-1,index));
+    Array.from($('bars').children).forEach((b,k)=>b.dataset.selected=String(k===selected));
+    const item=chartItems[selected];
+    $('bars').setAttribute('aria-valuenow',String(selected));
+    $('bars').setAttribute('aria-valuetext',item.label);
+    $('detail').textContent=item.label;
+  }
   function chart() {
     const liveHours=hours.slice();
     liveHours[21]+=(banked+elapsed()-today*60)/60;
     const rows=weekly?[...days.slice(0,-1),sum(liveHours)]:liveHours;
     const total=sum(rows), max=weekly?Math.max(...rows):60;
     $('total').textContent=duration(total); $('energy').textContent=energy(total); $('cost').textContent=cost(total);
+    $('chartUnit').textContent=weekly?`최대 ${Math.ceil(max/60)}시간`:'최대 60분';
     $('day').setAttribute('aria-pressed',String(!weekly)); $('week').setAttribute('aria-pressed',String(weekly));
     $('period').textContent=weekly?'11월 23일 – 11월 29일':'11월 29일 일요일'; $('bars').replaceChildren(); $('axis').replaceChildren();
     const labels=weekly?dayNames:['00시','06시','12시','18시','24시'];
     labels.forEach(v=>{const el=document.createElement('span');el.textContent=v;$('axis').append(el);});
-    rows.forEach((m,i)=>{
+    chartItems=rows.map((m,i)=>{
       const name=weekly?'11월 '+(23+i)+'일 '+dayNames[i]+'요일':i+'시 – '+(i+1)+'시';
-      const button=document.createElement('button'), fill=document.createElement('span');
-      button.type='button';button.setAttribute('aria-label',name+' · '+duration(m));button.title=button.getAttribute('aria-label');
-      button.setAttribute('aria-pressed',String(i===selected));fill.className='fill';fill.style.height=(m/max*97)+'%';
-      button.append(fill);$('bars').append(button);
-      function select(){selected=i;Array.from($('bars').children).forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));$('detail').textContent=name+' · '+duration(m);}
-      button.addEventListener('click',select);if(i===selected) $('detail').textContent=name+' · '+duration(m);
+      const bar=document.createElement('div'), fill=document.createElement('span');
+      bar.className='bar'; bar.dataset.selected=String(i===selected);
+      fill.className='fill'; fill.style.height=(m/max*97)+'%';
+      bar.append(fill); $('bars').append(bar);
+      return {label:name+' · '+duration(m)};
     });
+    $('bars').setAttribute('aria-valuemin','0');
+    $('bars').setAttribute('aria-valuemax',String(rows.length-1));
+    selectBar(selected);
   }
+  function scrubBars(e) {
+    const rect=$('bars').getBoundingClientRect();
+    const ratio=Math.max(0,Math.min(0.999,(e.clientX-rect.left)/rect.width));
+    selectBar(Math.floor(ratio*chartItems.length));
+  }
+  $('bars').addEventListener('pointerdown',e=>{ $('bars').setPointerCapture(e.pointerId); scrubBars(e); });
+  $('bars').addEventListener('pointermove',e=>{ if(e.buttons&1) scrubBars(e); });
+  $('bars').addEventListener('keydown',e=>{
+    if(e.key==='ArrowLeft'){e.preventDefault();selectBar(selected-1);}
+    else if(e.key==='ArrowRight'){e.preventDefault();selectBar(selected+1);}
+    else if(e.key==='Home'){e.preventDefault();selectBar(0);}
+    else if(e.key==='End'){e.preventDefault();selectBar(chartItems.length-1);}
+  });
   document.querySelectorAll('.switch input').forEach(input=>input.addEventListener('change',()=>{banked+=elapsed(); started=Date.now(); off=!input.checked;current=0;status();}));
   $('statsLink').onclick=()=>showStats(true); $('back').onclick=()=>showStats(false);
   $('day').onclick=()=>{weekly=false;selected=21;chart();}; $('week').onclick=()=>{weekly=true;selected=6;chart();};status();
