@@ -46,7 +46,12 @@ class AwayModeDaemon:
                 ),
             )
             self._unix_server = None
-            self._tray = WindowsTrayIndicator(cfg=cfg.tray, state_manager=self._state)
+            self._stop_event = threading.Event()
+            self._tray = WindowsTrayIndicator(
+                cfg=cfg.tray,
+                state_manager=self._state,
+                on_exit=self._stop_event.set,
+            )
         else:
             from away_mode.failsafe import FailsafeMonitor
             from away_mode.power import PowerManager
@@ -70,7 +75,8 @@ class AwayModeDaemon:
         self._server = WebhookServer(cfg=cfg.server, state_manager=self._state)
         self._relay = RelayAgent(relay_url=cfg.relay.url, state_manager=self._state)
         self._relay.subscribe_status(self._tray.update_relay_status)
-        self._stop_event = threading.Event()
+        if not hasattr(self, "_stop_event"):
+            self._stop_event = threading.Event()
 
     def _handle_failsafe_trigger(self, reason: str) -> None:
         try:

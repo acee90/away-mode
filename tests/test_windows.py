@@ -5,7 +5,7 @@ from away_mode.config import DisplayConfig, FailsafeConfig, PowerConfig, TrayCon
 from away_mode.windows.display import WinDisplayDevice, WindowsDisplayBackend, is_virtual_display_name, parse_mode_string
 from away_mode.windows.failsafe import WindowsFailsafeMonitor, is_physical_win_device_name
 from away_mode.windows.power import WindowsPowerManager
-from away_mode.windows.tray import WindowsTrayIndicator
+from away_mode.windows.tray import WindowsTrayIndicator, build_monitor_ico_bytes
 
 
 class TestWindowsBackend(unittest.TestCase):
@@ -87,6 +87,12 @@ class TestWindowsBackend(unittest.TestCase):
         sm = StateManager(MockDisplayBackend(), MockPowerManager())
         tray = WindowsTrayIndicator(TrayConfig(), sm)
         tray.update_relay_status(True, 1)
+
+    def test_build_monitor_ico_bytes(self) -> None:
+        ico = build_monitor_ico_bytes((34, 197, 94, 255))
+        # Valid ICO header: reserved=0, type=1 (icon), count=1
+        self.assertEqual(ico[:6], b"\x00\x00\x01\x00\x01\x00")
+        self.assertGreater(len(ico), 4096)
 
 
 if __name__ == "__main__":
