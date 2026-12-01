@@ -249,8 +249,8 @@ def _make_matrix(version: int, codewords: list[int]) -> list[list[int]]:
         else:
             grid[14 - i][8] = bit
 
-        # Top-right & bottom-left
-        if i < 8:
+        # The second copy uses seven vertical modules and eight horizontal modules.
+        if i < 7:
             grid[size - 1 - i][8] = bit
         else:
             grid[8][size - 15 + i] = bit
@@ -279,7 +279,7 @@ def encode_qr_matrix(text: str) -> list[list[int]]:
     return _make_matrix(version, codewords)
 
 
-def render_qr_ansi(text: str, border: int = 2) -> str:
+def render_qr_ansi(text: str, border: int = 4) -> str:
     """Render a compact UTF-8 half-block QR code for terminal display."""
     matrix = encode_qr_matrix(text)
     size = len(matrix)

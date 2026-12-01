@@ -62,7 +62,7 @@ class TestRelayClient(unittest.TestCase):
     @patch("away_mode.relay.urllib.request.urlopen")
     def test_request_pairing_code(self, mock_urlopen) -> None:
         resp_mock = io.BytesIO(
-            json.dumps({"code": "482-910", "expires_at": 123456, "pair_url": "https://r.dev/?code=482-910"}).encode()
+            json.dumps({"code": "482-910", "expires_at": 123456, "pair_url": "https://r.dev/"}).encode()
         )
         resp_mock.__enter__ = lambda s: s
         resp_mock.__exit__ = lambda s, *a: None
@@ -72,10 +72,13 @@ class TestRelayClient(unittest.TestCase):
         self.assertEqual(res["code"], "482-910")
 
     def test_builtin_qr_generator(self) -> None:
-        url = "https://away-mode-relay.outshinelee.workers.dev/?code=482-910"
+        url = "https://away-mode-relay.outshinelee.workers.dev/"
         matrix = encode_qr_matrix(url)
         self.assertEqual(len(matrix), len(matrix[0]))
         self.assertGreaterEqual(len(matrix), 29)
+        # The complete duplicate format word identifies error correction L and mask zero.
+        format_bits = [matrix[-1 - i][8] for i in range(7)] + matrix[8][-8:]
+        self.assertEqual("".join(map(str, format_bits)), f"{0x77C4:015b}")
         rendered = render_qr_ansi(url)
         self.assertIn("█", rendered)
 

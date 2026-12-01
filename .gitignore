@@ -12,3 +12,7 @@ venv/
 config.toml
 node_modules/
 .wrangler/
+ios/.build/
+ios/.swiftpm/
+xcuserdata/
+DerivedData/

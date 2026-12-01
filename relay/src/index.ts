@@ -151,7 +151,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
   }
 
   private isDeviceOnline(): boolean {
-    return this.ctx.getWebSockets("device").length > 0;
+    return this.ctx.getWebSockets("device").some(ws => ws.readyState === WebSocket.OPEN);
   }
 
   private broadcastToClients(payload: Record<string, unknown>): void {
@@ -185,16 +185,18 @@ export class DeviceRelayDO extends DurableObject<Env> {
 
   private forwardCommandToDevice(action: string): boolean {
     const devices = this.ctx.getWebSockets("device");
-    if (devices.length === 0) return false;
     const msg = JSON.stringify({ type: "command", action });
+    let sent = false;
     for (const ws of devices) {
       try {
+        if (ws.readyState !== WebSocket.OPEN) continue;
         ws.send(msg);
+        sent = true;
       } catch {
         // ignore
       }
     }
-    return true;
+    return sent;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -249,11 +251,17 @@ export class DeviceRelayDO extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
-    if (url.pathname === "/api/command" && request.method === "POST") {
+    const readStatus = url.pathname === "/api/status" && request.method === "GET";
+    if (readStatus || (url.pathname === "/api/command" && request.method === "POST")) {
       const auth = request.headers.get("Authorization") || "";
       const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
       if (!this.isClientTokenValid(token)) {
         return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (readStatus) {
+        return Response.json({ deviceOnline: this.isDeviceOnline(), ...this.lastState }, {
+          headers: { "Cache-Control": "no-store" },
+        });
       }
       const body = (await request.json().catch(() => ({}))) as { action?: string };
       const action = (body.action || "").toLowerCase();
@@ -314,7 +322,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
     if (tags.includes("device")) {
       this.broadcastToClients({
         type: "state",
-        deviceOnline: false,
+        deviceOnline: this.ctx.getWebSockets("device").some(other => other !== ws && other.readyState === WebSocket.OPEN),
         ...this.lastState,
       });
     } else if (tags.includes("client")) {
@@ -394,11 +402,11 @@ export default {
       return stub.fetch(request);
     }
 
-    const cmdMatch = url.pathname.match(/^\/api\/device\/([^/]+)\/command$/);
-    if (cmdMatch && request.method === "POST") {
-      const stub = env.DEVICE_RELAY.getByName(decodeURIComponent(cmdMatch[1]));
+    const devicePath = url.pathname.match(/^\/api\/device\/([^/]+)\/(command|status)$/);
+    if (devicePath && request.method === (devicePath[2] === "status" ? "GET" : "POST")) {
+      const stub = env.DEVICE_RELAY.getByName(decodeURIComponent(devicePath[1]));
       const fwdUrl = new URL(request.url);
-      fwdUrl.pathname = "/api/command";
+      fwdUrl.pathname = "/api/" + devicePath[2];
       return stub.fetch(new Request(fwdUrl.toString(), request));
     }
 

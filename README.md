@@ -74,3 +74,16 @@ curl -X POST "http://100.x.y.z:8765/webhook?state=off" \
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+## iPhone에서 PC 제어하기
+
+iOS 17 이상에서 [Away Mode 프로젝트](ios/AwayMode.xcodeproj)를 Xcode 16 이상으로 엽니다. 실기기 설치 시 `AwayMode`와 `AwayModeWidgets` 타깃에 같은 개발 팀을 선택하고 두 타깃의 App Groups에 같은 그룹을 등록하세요. 프로젝트 빌드 설정의 `AWAY_BUNDLE_ID`와 `AWAY_APP_GROUP`으로 계정에 맞는 식별자를 지정할 수 있습니다. XcodeGen을 사용할 때는 `ios/`에서 `xcodegen generate`로 프로젝트를 다시 생성할 수 있습니다.
+
+1. 우분투 트레이의 **기기 연결** 또는 `away-mode pair`로 QR과 코드를 표시합니다. iPhone에서 QR을 스캔하고 PC에 표시된 6자리 숫자를 직접 입력합니다. 기본 릴레이는 스캔을 건너뛰고 코드만 입력해도 됩니다.
+2. 대시보드에서 PC의 온라인 상태와 마지막 변경을 확인하고 **REMOTE 켜기** 또는 **NORMAL 복귀**를 누릅니다. **설정 및 로그**에서 다른 PC를 추가하거나 별칭과 최근 실행 기록을 확인할 수 있습니다.
+3. **집 위치 자동화**에서 PC마다 집 위치와 반경, 외출·귀가 동작을 저장합니다. 기본 반경은 150m입니다. iPhone에서 위치 접근을 **항상**으로 설정하고 **정확한 위치**를 켜세요. 자동화 결과 알림은 선택할 수 있습니다.
+4. 홈 화면의 **PC 상태** 위젯과 iOS 18 이상의 제어 센터 **PC 원격 모드** 토글은 앱에서 마지막으로 선택한 PC를 사용합니다. 위젯에는 상태를 조회한 시각이 표시됩니다.
+
+실시간 대시보드는 WebSocket을 사용합니다. 위젯은 Bearer 인증을 사용하는 `GET /api/device/:deviceId/status`로 조회하며, 기존 릴레이가 404를 반환하면 WebSocket의 첫 상태를 읽습니다. 자동화와 제어 센터 로그는 릴레이에 요청을 전달한 경우와 PC가 목표 모드를 보고한 경우를 구분합니다.
+
+공유 모델과 릴레이 통신 테스트는 Mac에서 `swift test --package-path ios`로 실행합니다. [iOS 클라이언트 기획·설계서](docs/ios-client-design.md)

@@ -1,0 +1,213 @@
+import Foundation
+import Observation
+import WidgetKit
+
+@MainActor @Observable
+final class AwayModeStore {
+    enum Connection { case idle, connecting, connected, retrying, unauthorized }
+
+    private let keychain = KeychainStore()
+    private let api = RelayHTTPClient()
+    private let log = ActivityLog()
+    let geofences = GeofenceManager()
+    private(set) var roster = PairedDevices()
+    private(set) var loaded = false
+    private(set) var loadError: String?
+    private(set) var connection = Connection.idle
+    private(set) var state: DeviceState?
+    private(set) var pending: PCCommand?
+    private(set) var records: [ActivityRecord] = []
+    var notice: String?
+    private var foreground = false
+    @ObservationIgnored private var connectionTask: Task<Void, Never>?
+    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var commandTask: Task<Void, Never>?
+
+    var selected: PairingCredentials? { roster.selected }
+    var canControl: Bool { connection == .connected && state?.deviceOnline == true && pending == nil }
+
+    init() {
+        geofences.onRecord = { [weak self] in
+            self?.refreshLog()
+            self?.refreshWidgets()
+        }
+    }
+
+    func restore() {
+        do {
+            let saved = try keychain.load()
+            apply(saved)
+            loadError = nil
+            loaded = true
+            if foreground, connectionTask == nil, let selected { connect(selected) }
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    func setForeground(_ active: Bool) {
+        guard foreground != active else { return }
+        foreground = active
+        if active {
+            restore()
+        } else {
+            disconnect()
+        }
+    }
+
+    func pair(address: String, code: String) async throws {
+        let base = try RelayAddress.parse(address)
+        let response = try await api.claim(relay: base, code: code)
+        var updated = roster
+        updated.pair(relay: base, deviceId: response.deviceId, token: response.clientToken)
+        try save(updated)
+    }
+
+    func select(_ id: UUID) {
+        guard roster.devices.contains(where: { $0.id == id }), id != roster.selectedID else { return }
+        var updated = roster
+        updated.selectedID = id
+        do { try save(updated) } catch { notice = error.localizedDescription }
+    }
+
+    func rename(_ name: String, id: UUID) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = roster.devices.firstIndex(where: { $0.id == id }) else { return }
+        var updated = roster
+        updated.devices[index].name = name
+        try save(updated)
+    }
+
+    func configure(_ home: GeofenceConfig, id: UUID) throws {
+        guard let index = roster.devices.firstIndex(where: { $0.id == id }) else { throw RelayError.noDevice }
+        if home.enabled {
+            guard home.center != nil, home.onExit || home.onEntry else {
+                throw ConfigurationError("집 위치와 동작을 한 가지 이상 지정하세요.")
+            }
+            let otherRegions = roster.devices.filter { $0.id != id && $0.home.enabled }
+            guard otherRegions.count < 20 else { throw ConfigurationError("위치 자동화는 최대 20대까지 설정할 수 있습니다.") }
+        }
+        var updated = roster
+        updated.devices[index].home = home
+        updated.devices[index].home.radius = home.boundedRadius
+        try save(updated)
+    }
+
+    func unpair(_ id: UUID) throws {
+        var updated = roster
+        updated.remove(id)
+        try save(updated)
+        log.remove(id)
+    }
+
+    private func save(_ updated: PairedDevices) throws {
+        try keychain.save(updated)
+        apply(updated)
+        refreshWidgets()
+    }
+
+    private func apply(_ updated: PairedDevices) {
+        let next = updated.selected
+        let changed = selected?.id != next?.id || selected?.clientToken != next?.clientToken
+        if changed {
+            disconnect()
+            state = nil
+            notice = nil
+        }
+        roster = updated
+        geofences.reconcile(updated.devices)
+        refreshLog()
+        if changed, foreground, let next { connect(next) }
+    }
+
+    func refreshLog() { records = selected.map { log.recent($0.id) } ?? [] }
+
+    private func refreshWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: SharedContainer.widgetKind)
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadControls(ofKind: SharedContainer.controlKind) }
+    }
+
+    private func disconnect() {
+        connectionTask?.cancel()
+        connectionTask = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        if pending != nil { finishCommand("연결이 종료되어 PC 상태를 확인할 수 없습니다.", failed: true) }
+        connection = .idle
+    }
+
+    private func connect(_ device: PairingCredentials) {
+        connection = .connecting
+        connectionTask = Task {
+            var delay = 1
+            while !Task.isCancelled {
+                do {
+                    let ws = try RelayWebSocketClient.open(for: device)
+                    socket = ws
+                    while !Task.isCancelled {
+                        let update = try await RelayWebSocketClient.nextState(on: ws)
+                        guard !Task.isCancelled, socket === ws else { return }
+                        delay = 1
+                        let changed = state != update
+                        connection = .connected
+                        state = update
+                        if let pending, !update.deviceOnline {
+                            finishCommand("PC가 오프라인으로 전환되어 \(pending.mode.rawValue) 상태를 확인할 수 없습니다.", failed: true)
+                        } else if pending?.mode == update.mode {
+                            finishCommand("PC에서 \(update.mode.rawValue) 모드를 확인했습니다.", failed: false)
+                        }
+                        if changed { refreshWidgets() }
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let status = (socket?.response as? HTTPURLResponse)?.statusCode
+                    socket?.cancel(with: .goingAway, reason: nil)
+                    socket = nil
+                    if pending != nil { finishCommand("릴레이 연결이 끊겨 PC 상태를 확인할 수 없습니다.", failed: true) }
+                    if status == 401 || status == 403 {
+                        connection = .unauthorized
+                        notice = RelayError.unauthorized.localizedDescription
+                        connectionTask = nil
+                        return
+                    }
+                    connection = .retrying
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    delay = min(delay * 2, 30)
+                }
+            }
+        }
+    }
+
+    func send(_ command: PCCommand) {
+        guard canControl, state?.mode != command.mode, let socket else { return }
+        pending = command
+        notice = nil
+        commandTask = Task {
+            do {
+                try Task.checkCancellation()
+                try await RelayWebSocketClient.send(command, on: socket)
+                try await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { finishCommand("PC 응답이 지연되고 있습니다. 현재 모드를 확인하세요.", failed: true) }
+            } catch {
+                if !Task.isCancelled { finishCommand("전환 요청을 보내지 못했습니다.", failed: true) }
+            }
+        }
+    }
+
+    private func finishCommand(_ message: String, failed: Bool) {
+        guard let command = pending, let id = selected?.id else { return }
+        pending = nil
+        commandTask?.cancel()
+        commandTask = nil
+        if failed { notice = message }
+        let record = ActivityRecord(source: .dashboard, command: command, message: message, failed: failed)
+        do { try log.append(record, device: id) } catch { notice = "실행 기록을 저장하지 못했습니다." }
+        refreshLog()
+    }
+}
+
+struct ConfigurationError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
