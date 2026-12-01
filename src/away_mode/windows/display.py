@@ -188,7 +188,18 @@ class WindowsDisplayBackend:
             )
         return devices
 
-    def _apply_mode(self, device_name: str, width: int, height: int, freq: int, pos_x: int, pos_y: int, primary: bool, attach: bool) -> None:
+    def _apply_mode(
+        self,
+        device_name: str,
+        width: int,
+        height: int,
+        freq: int,
+        pos_x: int,
+        pos_y: int,
+        primary: bool,
+        attach: bool,
+        persist: bool = False,
+    ) -> None:
         user32 = ctypes.windll.user32
         DEVMODEW = _make_devmode_struct()
         dm = DEVMODEW()
@@ -206,7 +217,8 @@ class WindowsDisplayBackend:
             dm.dmPelsWidth = 0
             dm.dmPelsHeight = 0
 
-        flags = CDS_UPDATEREGISTRY | CDS_NORESET
+        # Never persist REMOTE monitor-off state to Windows Registry so reboots always recover
+        flags = CDS_NORESET | (CDS_UPDATEREGISTRY if persist else 0)
         if primary and attach:
             flags |= CDS_SET_PRIMARY
 
@@ -238,13 +250,13 @@ class WindowsDisplayBackend:
         if virtual.width > 0 and not self._cfg.virtual_mode:
             vw, vh, vfreq = virtual.width, virtual.height, virtual.freq
 
-        # Step 1: Enable virtual display as primary at (0, 0)
-        self._apply_mode(virtual.device_name, vw, vh, vfreq, 0, 0, primary=True, attach=True)
+        # Step 1: Enable virtual display as primary at (0, 0) (non-persistent in Registry)
+        self._apply_mode(virtual.device_name, vw, vh, vfreq, 0, 0, primary=True, attach=True, persist=False)
         self._commit_changes()
 
-        # Step 2: Detach all physical monitors
+        # Step 2: Detach all physical monitors (non-persistent in Registry)
         for phys in physical:
-            self._apply_mode(phys.device_name, 0, 0, 0, 0, 0, primary=False, attach=False)
+            self._apply_mode(phys.device_name, 0, 0, 0, 0, 0, primary=False, attach=False, persist=False)
         if physical:
             self._commit_changes()
         logger.info("Windows switched to REMOTE display: primary=%s, detached=%s", virtual.device_name, [p.device_name for p in physical])
