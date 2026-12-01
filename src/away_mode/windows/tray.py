@@ -85,15 +85,23 @@ class WindowsTrayIndicator:
             ]
 
         user32 = ctypes.windll.user32
+        shell32 = ctypes.windll.shell32
+        user32.LoadIconW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+        user32.LoadIconW.restype = wintypes.HICON
+        shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+        shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+
         nid = NOTIFYICONDATAW()
         nid.cbSize = ctypes.sizeof(nid)
         nid.hWnd = self._hwnd
         nid.uID = 1
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAYICON
-        nid.hIcon = user32.LoadIconW(None, IDI_APPLICATION)
+        nid.hIcon = user32.LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))
         nid.szTip = tip[:127]
-        user32.Shell_NotifyIconW(action, ctypes.byref(nid))
+        ok = shell32.Shell_NotifyIconW(action, ctypes.byref(nid))
+        if not ok:
+            logger.warning("Shell_NotifyIconW(action=%s) failed", action)
 
     def start(self) -> None:
         if not self._cfg.enabled or sys.platform != "win32":
@@ -132,8 +140,20 @@ class WindowsTrayIndicator:
     def _run(self) -> None:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
+        LRESULT = ctypes.c_ssize_t
 
-        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = LRESULT
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAYICON and lparam in (WM_RBUTTONUP, WM_LBUTTONDBLCLK):

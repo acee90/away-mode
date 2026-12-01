@@ -135,6 +135,18 @@ class WindowsFailsafeMonitor:
     def _run(self) -> None:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
+        LRESULT = ctypes.c_ssize_t
+
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = LRESULT
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
         class RAWINPUTDEVICE(ctypes.Structure):
             _fields_ = [
@@ -184,7 +196,7 @@ class WindowsFailsafeMonitor:
         class RAWINPUT(ctypes.Structure):
             _fields_ = [("header", RAWINPUTHEADER), ("data", RAWINPUT_DATA)]
 
-        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_longlong, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
         def wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_POWERBROADCAST and wparam == PBT_POWERSETTINGCHANGE and lparam:
