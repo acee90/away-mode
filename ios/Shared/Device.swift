@@ -16,12 +16,42 @@ enum PCCommand: String, Codable {
     var title: String { self == .turnMonitorOn ? "모니터 켜기" : "모니터 끄기" }
 }
 
+struct PowerTelemetry: Decodable, Equatable {
+    var profile: String? = nil
+    var profileMode: String? = nil
+    var cpuPercent: Double? = nil
+    var memUsedPercent: Double? = nil
+    var cpuTempC: Double? = nil
+    var gpuTempC: Double? = nil
+    var gpuPowerW: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case profile
+        case profileMode = "profile_mode"
+        case cpuPercent = "cpu_percent"
+        case memUsedPercent = "mem_used_percent"
+        case cpuTempC = "cpu_temp_c"
+        case gpuTempC = "gpu_temp_c"
+        case gpuPowerW = "gpu_power_w"
+    }
+
+    var profileLabel: String {
+        switch profile {
+        case "power-saver": return "절전"
+        case "balanced": return "균형"
+        case "performance": return "고성능"
+        default: return profile ?? "--"
+        }
+    }
+}
+
 struct DeviceState: Decodable, Equatable {
     let deviceOnline: Bool
     let mode: MonitorPower
     let lastReason: String
     let lastChangedAt: String
     var usage: MonitorUsage? = nil
+    var power: PowerTelemetry? = nil
 
     // A relay with no PC report yet serves NORMAL, "unknown" and an empty timestamp.
     var hasReport: Bool { !(mode == .on && lastReason == "unknown" && lastChangedAt.isEmpty) }
@@ -46,6 +76,7 @@ struct DeviceState: Decodable, Equatable {
         case "client", "cli", "cli_ssh", "manual", "toggle": return "수동 조작"
         case "failsafe_mouse_right_click": return "마우스 우클릭으로 복구"
         case "failsafe_keyboard_esc", "failsafe_keyboard_shortcut": return "키보드로 복구"
+        case "display_woke_to_normal": return "물리 입력으로 복귀"
         case "", "unknown", "sync": return nil
         default: return lastReason
         }
@@ -138,13 +169,15 @@ struct PairedDevices: Codable, Equatable {
     var selectedID: UUID?
     var selected: PairingCredentials? { devices.first { $0.id == selectedID } }
 
-    mutating func pair(relay: URL, deviceId: String, token: String) {
+    mutating func pair(relay: URL, deviceId: String, token: String, name: String? = nil) {
+        let cleanName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let index = devices.firstIndex(where: { $0.relay == relay && $0.deviceId == deviceId }) {
             devices[index].clientToken = token
             selectedID = devices[index].id
         } else {
-            let name = devices.isEmpty ? "집 우분투" : "우분투 · " + String(deviceId.suffix(4))
-            let device = PairingCredentials(id: UUID(), relay: relay, deviceId: deviceId, clientToken: token, name: name)
+            let resolvedName = (cleanName?.isEmpty == false ? cleanName! : nil)
+                ?? (devices.isEmpty ? "집 우분투" : "우분투 · " + String(deviceId.suffix(4)))
+            let device = PairingCredentials(id: UUID(), relay: relay, deviceId: deviceId, clientToken: token, name: resolvedName)
             devices.append(device)
             selectedID = device.id
         }

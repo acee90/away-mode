@@ -62,7 +62,14 @@ final class AwayModeStore {
         let base = try RelayAddress.parse(address)
         let response = try await api.claim(relay: base, code: code)
         var updated = roster
-        updated.pair(relay: base, deviceId: response.deviceId, token: response.clientToken)
+        updated.pair(relay: base, deviceId: response.deviceId, token: response.clientToken, name: response.deviceName)
+        try save(updated)
+    }
+
+    func pair(address: URL, token: String) async throws {
+        let response = try await api.claim(relay: address, token: token)
+        var updated = roster
+        updated.pair(relay: address, deviceId: response.deviceId, token: response.clientToken, name: response.deviceName)
         try save(updated)
     }
 
@@ -98,11 +105,16 @@ final class AwayModeStore {
     }
 
     func unpair(_ id: UUID) throws {
+        let removedDevice = roster.devices.first(where: { $0.id == id })
         var updated = roster
         updated.remove(id)
         try save(updated)
         log.remove(id)
         ObservedUsageStore.remove(id)
+        if let removedDevice {
+            let api = self.api
+            Task { await api.revoke(device: removedDevice) }
+        }
     }
 
     private func save(_ updated: PairedDevices) throws {

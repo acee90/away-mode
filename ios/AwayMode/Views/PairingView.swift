@@ -75,12 +75,25 @@ struct PairingView: View {
         }
         .sheet(isPresented: $scanning) {
             QRScannerView { value in
-                do {
-                    address = try RelayAddress.parse(value).absoluteString
-                    error = nil
-                    codeFocused = true
-                } catch { self.error = error.localizedDescription }
                 scanning = false
+                do {
+                    let qr = try RelayAddress.parseQR(value)
+                    address = qr.relay.absoluteString
+                    error = nil
+                    if let pairToken = qr.pairToken {
+                        codeFocused = false
+                        pairing = true
+                        Task {
+                            defer { pairing = false }
+                            do {
+                                try await store.pair(address: qr.relay, token: pairToken)
+                                dismiss()
+                            } catch { self.error = error.localizedDescription }
+                        }
+                    } else {
+                        codeFocused = true
+                    }
+                } catch { self.error = error.localizedDescription }
             }
         }
     }

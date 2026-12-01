@@ -29,6 +29,9 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 statusCard
+                if let power = store.state?.power {
+                    powerTelemetryCard(power)
+                }
                 if let notice = store.notice {
                     noticeBanner(notice)
                 }
@@ -69,6 +72,49 @@ struct DashboardView: View {
             }
         }
         .sheet(isPresented: $repairing) { NavigationStack { PairingView() } }
+    }
+
+    private func powerTelemetryCard(_ power: PowerTelemetry) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("전력 · 온도", systemImage: "bolt.fill")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(power.profileMode == "adaptive" ? "\(power.profileLabel) · 자동" : power.profileLabel)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.accentColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(Color.accentColor)
+            }
+            HStack(spacing: 12) {
+                if let cpu = power.cpuPercent {
+                    telemetryItem("CPU", String(format: "%.1f%%", cpu))
+                }
+                if let mem = power.memUsedPercent {
+                    telemetryItem("RAM", String(format: "%.1f%%", mem))
+                }
+                if let cpuT = power.cpuTempC {
+                    telemetryItem("CPU 온도", String(format: "%.1f°C", cpuT))
+                }
+                if let gpuT = power.gpuTempC {
+                    telemetryItem("GPU 온도", String(format: "%.1f°C", gpuT))
+                }
+                if let gpuW = power.gpuPowerW {
+                    telemetryItem("GPU 전력", String(format: "%.1fW", gpuW))
+                }
+            }
+        }
+        .padding()
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func telemetryItem(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func noticeBanner(_ notice: String) -> some View {

@@ -63,7 +63,14 @@ def load_or_create_identity(path: Path = DEFAULT_DEVICE_PATH) -> DeviceIdentity:
 def request_pairing_code(relay_url: str, identity: DeviceIdentity) -> dict[str, Any]:
     """Request a 6-digit one-time pairing code from the Cloudflare Relay."""
     url = f"{relay_url.rstrip('/')}/api/pair/init"
-    body = json.dumps({"device_id": identity.device_id, "device_secret": identity.device_secret}).encode("utf-8")
+    hostname = socket.gethostname().strip()
+    payload: dict[str, Any] = {
+        "device_id": identity.device_id,
+        "device_secret": identity.device_secret,
+    }
+    if hostname:
+        payload["device_name"] = hostname
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,

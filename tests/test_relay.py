@@ -59,10 +59,18 @@ class TestRelayClient(unittest.TestCase):
         self.assertEqual(agent.connected_clients, 2)
         self.assertEqual(seen[-1], (False, 2))
 
+    @patch("away_mode.relay.socket.gethostname", return_value="workstation-ubuntu")
     @patch("away_mode.relay.urllib.request.urlopen")
-    def test_request_pairing_code(self, mock_urlopen) -> None:
+    def test_request_pairing_code(self, mock_urlopen, _mock_host) -> None:
         resp_mock = io.BytesIO(
-            json.dumps({"code": "482-910", "expires_at": 123456, "pair_url": "https://r.dev/"}).encode()
+            json.dumps(
+                {
+                    "code": "482-910",
+                    "pair_token": "tok_abc123",
+                    "expires_at": 123456,
+                    "pair_url": "https://r.dev/pair#tok_abc123",
+                }
+            ).encode()
         )
         resp_mock.__enter__ = lambda s: s
         resp_mock.__exit__ = lambda s, *a: None
@@ -70,6 +78,9 @@ class TestRelayClient(unittest.TestCase):
 
         res = request_pairing_code("https://r.dev", DeviceIdentity("dev1", "sec1"))
         self.assertEqual(res["code"], "482-910")
+        sent_req = mock_urlopen.call_args.args[0]
+        sent_body = json.loads(sent_req.data.decode("utf-8"))
+        self.assertEqual(sent_body["device_name"], "workstation-ubuntu")
 
     def test_builtin_qr_generator(self) -> None:
         url = "https://away-mode-relay.outshinelee.workers.dev/"

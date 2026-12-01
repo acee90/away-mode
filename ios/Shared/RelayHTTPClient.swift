@@ -21,6 +21,11 @@ enum RelayError: LocalizedError, Equatable {
 enum RelayAddress {
     static let defaultURL = "https://away-mode-relay.outshinelee.workers.dev"
 
+    struct QRPayload: Equatable {
+        let relay: URL
+        let pairToken: String?
+    }
+
     static func parse(_ text: String) throws -> URL {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
@@ -33,6 +38,31 @@ enum RelayAddress {
         parts.path = ""
         guard let url = parts.url else { throw RelayError.invalidURL }
         return url
+    }
+
+    static func parseQR(_ text: String) throws -> QRPayload {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.query == nil
+        else { throw RelayError.invalidURL }
+        let fragment = parts.fragment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = parts.path
+        let pairToken: String?
+        if path == "/pair", let fragment, !fragment.isEmpty {
+            pairToken = fragment
+        } else if ["", "/"].contains(path), fragment == nil {
+            pairToken = nil
+        } else {
+            throw RelayError.invalidURL
+        }
+        parts.scheme = "https"
+        parts.host = host.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        parts.path = ""
+        parts.fragment = nil
+        guard let url = parts.url else { throw RelayError.invalidURL }
+        return QRPayload(relay: url, pairToken: pairToken)
     }
 
     static func pairingCode(_ text: String) throws -> String {
@@ -65,6 +95,7 @@ struct RelayHTTPClient {
     struct Claim: Decodable {
         let deviceId: String
         let clientToken: String
+        var deviceName: String? = nil
     }
 
     func claim(relay: URL, code: String) async throws -> Claim {
@@ -74,6 +105,23 @@ struct RelayHTTPClient {
         let claim = try JSONDecoder().decode(Claim.self, from: data)
         guard !claim.deviceId.isEmpty, !claim.clientToken.isEmpty else { throw RelayError.invalidResponse }
         return claim
+    }
+
+    func claim(relay: URL, token: String) async throws -> Claim {
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else { throw RelayError.invalidCode }
+        var request = URLRequest(url: relay.appendingPathComponent("api/pair/claim"))
+        try post(["token": cleanToken], to: &request)
+        let data = try await perform(request, pairing: true)
+        let claim = try JSONDecoder().decode(Claim.self, from: data)
+        guard !claim.deviceId.isEmpty, !claim.clientToken.isEmpty else { throw RelayError.invalidResponse }
+        return claim
+    }
+
+    func revoke(device: PairingCredentials) async {
+        var req = request(for: device, endpoint: "revoke")
+        req.httpMethod = "POST"
+        _ = try? await session.data(for: req)
     }
 
     private func request(for device: PairingCredentials, endpoint: String) -> URLRequest {

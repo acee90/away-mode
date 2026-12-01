@@ -18,6 +18,10 @@
       {
         "name": "PAIRING_REGISTRY",
         "class_name": "PairingRegistryDO"
+      },
+      {
+        "name": "ROOM_STORE",
+        "class_name": "RoomDO"
       }
     ]
   },
@@ -27,6 +31,12 @@
       "new_sqlite_classes": [
         "DeviceRelayDO",
         "PairingRegistryDO"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "RoomDO"
       ]
     }
   ]

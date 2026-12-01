@@ -1,0 +1,87 @@
+export const CLAIM_WINDOW_MS = 5 * 60 * 1000;
+export const CLAIM_MAX_FAILURES = 5;
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+};
+
+export function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+export function randomHex(byteLength: number): string {
+  return Array.from(randomBytes(byteLength), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function randomBase64Url(byteLength: number): string {
+  const bytes = randomBytes(byteLength);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+export function generatePairingCode(): string {
+  const digits = new Uint32Array(1);
+  crypto.getRandomValues(digits);
+  const num = (digits[0] % 900000) + 100000;
+  const s = String(num);
+  return `${s.slice(0, 3)}-${s.slice(3)}`;
+}
+
+export function normalizeCode(raw: string): string {
+  const digits = raw.replace(/[^0-9]/g, "");
+  if (digits.length !== 6) return "";
+  return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+}
+
+export function normalizePairToken(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(trimmed)) return "";
+  return trimmed;
+}
+
+export function sanitizeDeviceName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, 64);
+}
+
+export async function hashTokenTag(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const bytes = new Uint8Array(digest).slice(0, 12);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `tok:${hex}`;
+}
+
+export interface SqlCursorLike {
+  toArray(): Record<string, unknown>[];
+}
+
+export interface SqlLike {
+  exec(query: string, ...args: unknown[]): SqlCursorLike;
+}
+
+export function isRateLimited(sql: SqlLike, ip: string, now: number): boolean {
+  const cutoff = now - CLAIM_WINDOW_MS;
+  sql.exec("DELETE FROM claim_attempts WHERE attempted_at < ?", cutoff);
+  const rows = sql
+    .exec("SELECT COUNT(*) AS cnt FROM claim_attempts WHERE ip = ? AND attempted_at >= ?", ip, cutoff)
+    .toArray();
+  const cnt = Number(rows[0]?.cnt ?? 0);
+  return cnt >= CLAIM_MAX_FAILURES;
+}
+
+export function recordFailedAttempt(sql: SqlLike, ip: string, now: number): void {
+  sql.exec("INSERT INTO claim_attempts (ip, attempted_at) VALUES (?, ?)", ip, now);
+}
+
+export function clearFailedAttempts(sql: SqlLike, ip: string): void {
+  sql.exec("DELETE FROM claim_attempts WHERE ip = ?", ip);
+}

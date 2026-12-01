@@ -19,6 +19,29 @@ final class AwayModeCoreTests: XCTestCase {
         }
     }
 
+    func testParseQRSupportsLegacyOriginAndOneTimePairToken() throws {
+        let legacy = try RelayAddress.parseQR("https://relay.example/")
+        XCTAssertEqual(legacy.relay, relay)
+        XCTAssertNil(legacy.pairToken)
+
+        let tokenized = try RelayAddress.parseQR("https://relay.example/pair#abcDEF_123456")
+        XCTAssertEqual(tokenized.relay, relay)
+        XCTAssertEqual(tokenized.pairToken, "abcDEF_123456")
+
+        for invalid in ["https://relay.example/pair", "https://relay.example/pair#", "https://relay.example/room/123#tok", "http://relay.example/pair#tok"] {
+            XCTAssertThrowsError(try RelayAddress.parseQR(invalid))
+        }
+    }
+
+    func testDeviceStateDecodesPowerTelemetry() throws {
+        let raw = #"{"deviceOnline":true,"mode":"REMOTE","lastReason":"display_woke_to_normal","lastChangedAt":"","power":{"profile":"power-saver","profile_mode":"adaptive","cpu_percent":12.5,"mem_used_percent":40.0,"cpu_temp_c":42.1,"gpu_temp_c":39.0,"gpu_power_w":11.2}}"#
+        let state = try JSONDecoder().decode(DeviceState.self, from: Data(raw.utf8))
+        XCTAssertEqual(state.changeSource, "물리 입력으로 복귀")
+        XCTAssertEqual(state.power?.profileLabel, "절전")
+        XCTAssertEqual(state.power?.cpuPercent, 12.5)
+        XCTAssertEqual(state.power?.gpuPowerW, 11.2)
+    }
+
     func testReclaimPreservesSettingsAndRemovingOnePCPreservesTheOther() throws {
         var roster = PairedDevices()
         roster.pair(relay: relay, deviceId: "same", token: "first")

@@ -28,7 +28,9 @@ private final class FixtureRelay: URLProtocol {
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
             if fields?["code"] == "482-910" {
-                status = 200; json = #"{"deviceId":"pc","clientToken":"client"}"#
+                status = 200; json = #"{"deviceId":"pc","clientToken":"client","deviceName":"my-ubuntu"}"#
+            } else if fields?["token"] == "qr_tok_123" {
+                status = 200; json = #"{"deviceId":"pc2","clientToken":"client2","deviceName":"workstation"}"#
             } else {
                 status = 404; json = #"{"error":"expired"}"#
             }
@@ -75,6 +77,10 @@ final class RelayHTTPTests: XCTestCase {
         let claim = try await api.claim(relay: base, code: "482910")
         XCTAssertEqual(claim.deviceId, "pc")
         XCTAssertEqual(claim.clientToken, "client")
+        XCTAssertEqual(claim.deviceName, "my-ubuntu")
+        let tokenClaim = try await api.claim(relay: base, token: "qr_tok_123")
+        XCTAssertEqual(tokenClaim.deviceId, "pc2")
+        XCTAssertEqual(tokenClaim.deviceName, "workstation")
         do { _ = try await api.claim(relay: base, code: "000000"); XCTFail("expected expired code") }
         catch { XCTAssertEqual(error as? RelayError, .expiredCode) }
     }

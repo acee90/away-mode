@@ -1,10 +1,24 @@
 import { DurableObject } from "cloudflare:workers";
 import { PWA_HTML, PWA_ICON_SVG, PWA_MANIFEST } from "./pwa";
 import { MonitorUsageStore } from "./monitor-usage";
+import {
+  SECURITY_HEADERS,
+  clearFailedAttempts,
+  generatePairingCode,
+  hashTokenTag,
+  isRateLimited,
+  normalizeCode,
+  normalizePairToken,
+  randomBase64Url,
+  randomHex,
+  recordFailedAttempt,
+  sanitizeDeviceName,
+} from "./security";
 
 export interface Env {
   DEVICE_RELAY: DurableObjectNamespace<DeviceRelayDO>;
   PAIRING_REGISTRY: DurableObjectNamespace<PairingRegistryDO>;
+  ROOM_STORE: DurableObjectNamespace<RoomDO>;
 }
 
 interface DeviceState {
@@ -12,21 +26,13 @@ interface DeviceState {
   state: string;
   lastReason: string;
   lastChangedAt: string;
+  deviceName?: string;
+  power?: Record<string, unknown>;
 }
 
-function generatePairingCode(): string {
-  const digits = new Uint32Array(1);
-  crypto.getRandomValues(digits);
-  const num = (digits[0] % 900000) + 100000;
-  const s = String(num);
-  return `${s.slice(0, 3)}-${s.slice(3)}`;
-}
-
-function normalizeCode(raw: string): string {
-  const digits = raw.replace(/[^0-9]/g, "");
-  if (digits.length !== 6) return "";
-  return `${digits.slice(0, 3)}-${digits.slice(3)}`;
-}
+type ClaimResult =
+  | { ok: true; deviceId: string; clientToken: string; deviceName?: string }
+  | { ok: false; rateLimited: boolean };
 
 export class PairingRegistryDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -37,13 +43,34 @@ export class PairingRegistryDO extends DurableObject<Env> {
           code TEXT PRIMARY KEY,
           device_id TEXT NOT NULL,
           device_secret TEXT NOT NULL,
-          expires_at INTEGER NOT NULL
-        )
+          expires_at INTEGER NOT NULL,
+          pair_token TEXT,
+          device_name TEXT
+        );
+        CREATE TABLE IF NOT EXISTS claim_attempts (
+          ip TEXT NOT NULL,
+          attempted_at INTEGER NOT NULL
+        );
       `);
+      for (const alter of [
+        "ALTER TABLE pairing_codes ADD COLUMN pair_token TEXT",
+        "ALTER TABLE pairing_codes ADD COLUMN device_name TEXT",
+      ]) {
+        try {
+          this.ctx.storage.sql.exec(alter);
+        } catch {
+          // column already exists
+        }
+      }
+      this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_pairing_token ON pairing_codes(pair_token)");
     });
   }
 
-  async registerCode(deviceId: string, deviceSecret: string): Promise<{ code: string; expiresAt: number }> {
+  async registerCode(
+    deviceId: string,
+    deviceSecret: string,
+    rawDeviceName = "",
+  ): Promise<{ code: string; pairToken: string; expiresAt: number }> {
     const now = Date.now();
     this.ctx.storage.sql.exec("DELETE FROM pairing_codes WHERE expires_at < ?", now);
 
@@ -54,38 +81,76 @@ export class PairingRegistryDO extends DurableObject<Env> {
       throw new Error("Invalid device secret");
     }
 
+    const deviceName = sanitizeDeviceName(rawDeviceName);
     const code = generatePairingCode();
+    const pairToken = randomBase64Url(24);
     const expiresAt = now + 5 * 60 * 1000;
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO pairing_codes (code, device_id, device_secret, expires_at) VALUES (?, ?, ?, ?)",
+      `INSERT OR REPLACE INTO pairing_codes
+       (code, device_id, device_secret, expires_at, pair_token, device_name)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       code,
       deviceId,
       deviceSecret,
       expiresAt,
+      pairToken,
+      deviceName,
     );
-    return { code, expiresAt };
+    return { code, pairToken, expiresAt };
   }
 
-  async claimCode(rawCode: string): Promise<{ deviceId: string; clientToken: string } | null> {
-    const code = normalizeCode(rawCode);
-    if (!code) return null;
+  async claim(params: { code?: string; token?: string; ip?: string }): Promise<ClaimResult> {
     const now = Date.now();
-    const rows = this.ctx.storage.sql
-      .exec<{ device_id: string; expires_at: number }>(
-        "SELECT device_id, expires_at FROM pairing_codes WHERE code = ?",
-        code,
-      )
-      .toArray();
-    if (rows.length === 0) return null;
+    const ip = (params.ip || "unknown").slice(0, 64);
+
+    if (isRateLimited(this.ctx.storage.sql, ip, now)) {
+      return { ok: false, rateLimited: true };
+    }
+
+    const token = params.token ? normalizePairToken(params.token) : "";
+    const code = !token && params.code ? normalizeCode(params.code) : "";
+    if (!token && !code) {
+      recordFailedAttempt(this.ctx.storage.sql, ip, now);
+      return { ok: false, rateLimited: false };
+    }
+
+    const rows = token
+      ? this.ctx.storage.sql
+          .exec<{ code: string; device_id: string; expires_at: number; device_name: string | null }>(
+            "SELECT code, device_id, expires_at, device_name FROM pairing_codes WHERE pair_token = ?",
+            token,
+          )
+          .toArray()
+      : this.ctx.storage.sql
+          .exec<{ code: string; device_id: string; expires_at: number; device_name: string | null }>(
+            "SELECT code, device_id, expires_at, device_name FROM pairing_codes WHERE code = ?",
+            code,
+          )
+          .toArray();
+
+    if (rows.length === 0) {
+      recordFailedAttempt(this.ctx.storage.sql, ip, now);
+      return { ok: false, rateLimited: false };
+    }
 
     const row = rows[0];
-    this.ctx.storage.sql.exec("DELETE FROM pairing_codes WHERE code = ?", code);
-    if (row.expires_at < now) return null;
+    this.ctx.storage.sql.exec("DELETE FROM pairing_codes WHERE code = ?", row.code);
+    if (row.expires_at < now) {
+      recordFailedAttempt(this.ctx.storage.sql, ip, now);
+      return { ok: false, rateLimited: false };
+    }
 
-    const clientToken = crypto.randomUUID() + "-" + crypto.randomUUID().replace(/-/g, "");
+    clearFailedAttempts(this.ctx.storage.sql, ip);
+    const clientToken = randomBase64Url(32);
+    const deviceName = sanitizeDeviceName(row.device_name || "");
     const relay = this.env.DEVICE_RELAY.getByName(row.device_id);
-    await relay.addClientToken(clientToken);
-    return { deviceId: row.device_id, clientToken };
+    await relay.addClientToken(clientToken, deviceName);
+    return {
+      ok: true,
+      deviceId: row.device_id,
+      clientToken,
+      ...(deviceName ? { deviceName } : {}),
+    };
   }
 }
 
@@ -123,6 +188,12 @@ export class DeviceRelayDO extends DurableObject<Env> {
           // ignore corrupted cache
         }
       }
+      const savedName = this.ctx.storage.sql
+        .exec<{ value: string }>("SELECT value FROM device_meta WHERE key = 'device_name'")
+        .toArray();
+      if (savedName.length > 0 && savedName[0].value && !this.lastState.deviceName) {
+        this.lastState.deviceName = savedName[0].value;
+      }
     });
   }
 
@@ -138,12 +209,34 @@ export class DeviceRelayDO extends DurableObject<Env> {
     return rows[0].value === secret;
   }
 
-  async addClientToken(token: string): Promise<void> {
+  async addClientToken(token: string, deviceName = ""): Promise<void> {
     this.ctx.storage.sql.exec(
       "INSERT OR REPLACE INTO client_tokens (token, created_at) VALUES (?, ?)",
       token,
       Date.now(),
     );
+    const cleanName = sanitizeDeviceName(deviceName);
+    if (cleanName) {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO device_meta (key, value) VALUES ('device_name', ?)",
+        cleanName,
+      );
+      this.lastState.deviceName = cleanName;
+    }
+  }
+
+  async revokeClientToken(token: string): Promise<void> {
+    if (!token) return;
+    this.ctx.storage.sql.exec("DELETE FROM client_tokens WHERE token = ?", token);
+    const tag = await hashTokenTag(token);
+    for (const ws of this.ctx.getWebSockets(tag)) {
+      try {
+        ws.close(4001, "Token revoked");
+      } catch {
+        // ignore already closed socket
+      }
+    }
+    this.notifyClientCount();
   }
 
   private isClientTokenValid(token: string): boolean {
@@ -155,7 +248,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
   }
 
   private isDeviceOnline(): boolean {
-    return this.ctx.getWebSockets("device").some(ws => ws.readyState === WebSocket.OPEN);
+    return this.ctx.getWebSockets("device").some((ws) => ws.readyState === WebSocket.OPEN);
   }
 
   private snapshot(deviceOnline = this.isDeviceOnline()) {
@@ -246,8 +339,9 @@ export class DeviceRelayDO extends DurableObject<Env> {
       if (!this.isClientTokenValid(token)) {
         return new Response("Unauthorized client", { status: 401 });
       }
+      const tag = await hashTokenTag(token);
       const pair = new WebSocketPair();
-      this.ctx.acceptWebSocket(pair[1], ["client"]);
+      this.ctx.acceptWebSocket(pair[1], ["client", tag]);
       this.notifyClientCount();
       pair[1].send(
         JSON.stringify({
@@ -259,11 +353,18 @@ export class DeviceRelayDO extends DurableObject<Env> {
     }
 
     const readStatus = url.pathname === "/api/status" && request.method === "GET";
-    if (readStatus || (url.pathname === "/api/command" && request.method === "POST")) {
+    const writeCommand = url.pathname === "/api/command" && request.method === "POST";
+    const revokeToken = url.pathname === "/api/revoke" && request.method === "POST";
+
+    if (readStatus || writeCommand || revokeToken) {
       const auth = request.headers.get("Authorization") || "";
       const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
       if (!this.isClientTokenValid(token)) {
         return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (revokeToken) {
+        await this.revokeClientToken(token);
+        return Response.json({ ok: true });
       }
       if (readStatus) {
         return Response.json(this.snapshot(), {
@@ -296,11 +397,17 @@ export class DeviceRelayDO extends DurableObject<Env> {
     if (tags.includes("device")) {
       if (data.type === "state" && ws.readyState === WebSocket.OPEN) {
         const changedAt = String(data.last_changed_at || data.timestamp || "");
+        const power =
+          data.power && typeof data.power === "object" && !Array.isArray(data.power)
+            ? (data.power as Record<string, unknown>)
+            : this.lastState.power;
         this.lastState = {
           mode: String(data.mode || "NORMAL"),
           state: String(data.state || "off"),
           lastReason: String(data.last_reason || data.reason || "sync"),
           lastChangedAt: changedAt || new Date().toISOString(),
+          ...(this.lastState.deviceName ? { deviceName: this.lastState.deviceName } : {}),
+          ...(power ? { power } : {}),
         };
         this.ctx.storage.transactionSync(() => {
           this.usage.report(String(data.mode), changedAt, Date.now());
@@ -330,7 +437,7 @@ export class DeviceRelayDO extends DurableObject<Env> {
   async webSocketClose(ws: WebSocket): Promise<void> {
     const tags = this.ctx.getTags(ws);
     if (tags.includes("device")) {
-      const online = this.ctx.getWebSockets("device").some(other => other !== ws && other.readyState === WebSocket.OPEN);
+      const online = this.ctx.getWebSockets("device").some((other) => other !== ws && other.readyState === WebSocket.OPEN);
       if (!online) this.usage.disconnect(Date.now());
       this.broadcastToClients({
         type: "state",
@@ -342,12 +449,172 @@ export class DeviceRelayDO extends DurableObject<Env> {
   }
 }
 
+type RoomDeviceRow = {
+  [key: string]: SqlStorageValue;
+  device_id: string;
+  name: string;
+  client_token: string;
+  added_at: number;
+};
+
+export class RoomDO extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS room_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS room_devices (
+          device_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          client_token TEXT NOT NULL,
+          added_at INTEGER NOT NULL
+        );
+      `);
+    });
+  }
+
+  private getMeta(key: string): string {
+    const rows = this.ctx.storage.sql
+      .exec<{ value: string }>("SELECT value FROM room_meta WHERE key = ?", key)
+      .toArray();
+    return rows[0]?.value || "";
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO room_meta (key, value) VALUES (?, ?)", key, value);
+  }
+
+  private listDevices() {
+    return this.ctx.storage.sql
+      .exec<RoomDeviceRow>("SELECT device_id, name, client_token, added_at FROM room_devices ORDER BY added_at ASC")
+      .toArray()
+      .map((row) => ({
+        deviceId: row.device_id,
+        name: row.name,
+        clientToken: row.client_token,
+        addedAt: row.added_at,
+      }));
+  }
+
+  async initRoom(roomId: string, roomToken: string, name: string): Promise<{ roomId: string; name: string }> {
+    const cleanName = sanitizeDeviceName(name) || "내 작업실";
+    this.setMeta("room_id", roomId);
+    this.setMeta("room_token", roomToken);
+    this.setMeta("name", cleanName);
+    return { roomId, name: cleanName };
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const storedToken = this.getMeta("room_token");
+    if (!storedToken) {
+      return Response.json({ error: "room_not_found" }, { status: 404 });
+    }
+    const auth = request.headers.get("Authorization") || "";
+    const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    if (!token || token !== storedToken) {
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
+
+    const url = new URL(request.url);
+    const roomId = this.getMeta("room_id");
+    const roomName = this.getMeta("name") || "내 작업실";
+
+    if (url.pathname === "/" && request.method === "GET") {
+      return Response.json(
+        { roomId, name: roomName, devices: this.listDevices() },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    if (url.pathname === "/" && request.method === "PATCH") {
+      const body = (await request.json().catch(() => ({}))) as { name?: string };
+      const nextName = sanitizeDeviceName(body.name);
+      if (!nextName) return Response.json({ error: "invalid_name" }, { status: 400 });
+      this.setMeta("name", nextName);
+      return Response.json({ roomId, name: nextName });
+    }
+
+    if (url.pathname === "/devices" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as {
+        deviceId?: string;
+        clientToken?: string;
+        name?: string;
+      };
+      const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim() : "";
+      const clientToken = typeof body.clientToken === "string" ? body.clientToken.trim() : "";
+      if (!deviceId || !clientToken) {
+        return Response.json({ error: "missing_device_fields" }, { status: 400 });
+      }
+      const existing = this.ctx.storage.sql
+        .exec<{ name: string; added_at: number }>(
+          "SELECT name, added_at FROM room_devices WHERE device_id = ?",
+          deviceId,
+        )
+        .toArray();
+      const countRows = this.ctx.storage.sql.exec<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM room_devices").toArray();
+      const fallbackName = Number(countRows[0]?.cnt ?? 0) === 0 ? "집 우분투" : `PC · ${deviceId.slice(-4)}`;
+      const name = sanitizeDeviceName(body.name) || existing[0]?.name || fallbackName;
+      const addedAt = existing[0]?.added_at || Date.now();
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO room_devices (device_id, name, client_token, added_at) VALUES (?, ?, ?, ?)",
+        deviceId,
+        name,
+        clientToken,
+        addedAt,
+      );
+      return Response.json({ ok: true, devices: this.listDevices() });
+    }
+
+    const deviceMatch = url.pathname.match(/^\/devices\/([^/]+)$/);
+    if (deviceMatch) {
+      const deviceId = decodeURIComponent(deviceMatch[1]);
+      if (request.method === "PATCH") {
+        const body = (await request.json().catch(() => ({}))) as { name?: string };
+        const nextName = sanitizeDeviceName(body.name);
+        if (!nextName) return Response.json({ error: "invalid_name" }, { status: 400 });
+        this.ctx.storage.sql.exec("UPDATE room_devices SET name = ? WHERE device_id = ?", nextName, deviceId);
+        return Response.json({ ok: true, devices: this.listDevices() });
+      }
+      if (request.method === "DELETE") {
+        const rows = this.ctx.storage.sql
+          .exec<{ client_token: string }>("SELECT client_token FROM room_devices WHERE device_id = ?", deviceId)
+          .toArray();
+        this.ctx.storage.sql.exec("DELETE FROM room_devices WHERE device_id = ?", deviceId);
+        if (rows[0]?.client_token) {
+          try {
+            const relay = this.env.DEVICE_RELAY.getByName(deviceId);
+            await relay.revokeClientToken(rows[0].client_token);
+          } catch {
+            // best-effort token revocation
+          }
+        }
+        return Response.json({ ok: true, devices: this.listDevices() });
+      }
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+}
+
+function htmlResponse(html: string): Response {
+  return new Response(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === "/") {
-      return new Response(PWA_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (url.pathname === "/" || url.pathname === "/pair" || /^\/room\/[A-Za-z0-9_-]+$/.test(url.pathname)) {
+      return htmlResponse(PWA_HTML);
     }
     if (url.pathname === "/manifest.json") {
       return new Response(PWA_MANIFEST, { headers: { "Content-Type": "application/manifest+json" } });
@@ -394,17 +661,19 @@ export default {
       const body = (await request.json().catch(() => ({}))) as {
         device_id?: string;
         device_secret?: string;
+        device_name?: string;
       };
       if (!body.device_id || !body.device_secret) {
         return Response.json({ error: "missing_device_credentials" }, { status: 400 });
       }
       try {
         const registry = env.PAIRING_REGISTRY.getByName("global");
-        const res = await registry.registerCode(body.device_id, body.device_secret);
+        const res = await registry.registerCode(body.device_id, body.device_secret, body.device_name || "");
         return Response.json({
           code: res.code,
+          pair_token: res.pairToken,
           expires_at: res.expiresAt,
-          pair_url: `${url.origin}/`,
+          pair_url: `${url.origin}/pair#${res.pairToken}`,
         });
       } catch (err) {
         return Response.json({ error: String(err) }, { status: 403 });
@@ -412,13 +681,43 @@ export default {
     }
 
     if (url.pathname === "/api/pair/claim" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as { code?: string };
+      const body = (await request.json().catch(() => ({}))) as { code?: string; token?: string };
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       const registry = env.PAIRING_REGISTRY.getByName("global");
-      const claimed = await registry.claimCode(body.code || "");
-      if (!claimed) {
+      const claimed = await registry.claim({ code: body.code, token: body.token, ip });
+      if (!claimed.ok) {
+        if (claimed.rateLimited) {
+          return Response.json(
+            { error: "시도 횟수가 너무 많습니다. 5분 뒤 다시 시도하세요." },
+            { status: 429 },
+          );
+        }
         return Response.json({ error: "유효하지 않거나 만료된 페어링 코드입니다." }, { status: 404 });
       }
-      return Response.json(claimed);
+      return Response.json({
+        deviceId: claimed.deviceId,
+        clientToken: claimed.clientToken,
+        ...(claimed.deviceName ? { deviceName: claimed.deviceName } : {}),
+      });
+    }
+
+    if (url.pathname === "/api/rooms" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { name?: string };
+      const roomId = randomHex(16);
+      const roomToken = randomBase64Url(32);
+      const stub = env.ROOM_STORE.getByName(roomId);
+      const init = await stub.initRoom(roomId, roomToken, body.name || "내 작업실");
+      return Response.json({ roomId: init.roomId, roomToken, name: init.name, devices: [] }, { status: 201 });
+    }
+
+    const roomMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(\/.*)?$/);
+    if (roomMatch) {
+      const roomId = roomMatch[1];
+      const subPath = roomMatch[2] || "/";
+      const stub = env.ROOM_STORE.getByName(roomId);
+      const fwdUrl = new URL(request.url);
+      fwdUrl.pathname = subPath;
+      return stub.fetch(new Request(fwdUrl.toString(), request));
     }
 
     if (url.pathname === "/ws/device" || url.pathname === "/ws/client") {
@@ -428,12 +727,16 @@ export default {
       return stub.fetch(request);
     }
 
-    const devicePath = url.pathname.match(/^\/api\/device\/([^/]+)\/(command|status)$/);
-    if (devicePath && request.method === (devicePath[2] === "status" ? "GET" : "POST")) {
-      const stub = env.DEVICE_RELAY.getByName(decodeURIComponent(devicePath[1]));
-      const fwdUrl = new URL(request.url);
-      fwdUrl.pathname = "/api/" + devicePath[2];
-      return stub.fetch(new Request(fwdUrl.toString(), request));
+    const devicePath = url.pathname.match(/^\/api\/device\/([^/]+)\/(command|status|revoke)$/);
+    if (devicePath) {
+      const endpoint = devicePath[2];
+      const expectedMethod = endpoint === "status" ? "GET" : "POST";
+      if (request.method === expectedMethod) {
+        const stub = env.DEVICE_RELAY.getByName(decodeURIComponent(devicePath[1]));
+        const fwdUrl = new URL(request.url);
+        fwdUrl.pathname = "/api/" + endpoint;
+        return stub.fetch(new Request(fwdUrl.toString(), request));
+      }
     }
 
     return new Response("Not found", { status: 404 });
