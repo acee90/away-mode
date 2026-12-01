@@ -14,6 +14,15 @@ Logical monitors:
     └──DP-1
 """
 
+SAMPLE_GDCTL_SHOW_MULTILINE = """Monitors:
+├──Monitor DP-3 (LG Electronics 32")
+│  ├──Current mode
+│  │   └──3840x2160@59.997
+└──Monitor Meta-0 (MetaVendor)
+   ├──Current mode
+   │   └──1x1@60.000
+"""
+
 
 class TestDisplayBackends(unittest.TestCase):
     def test_parse_gdctl_show(self) -> None:
@@ -25,6 +34,14 @@ class TestDisplayBackends(unittest.TestCase):
         self.assertTrue(monitors[0].is_primary)
         self.assertEqual(monitors[1].connector, "Virtual-1")
         self.assertTrue(monitors[1].is_virtual)
+
+    def test_parse_gdctl_show_multiline_current_mode(self) -> None:
+        monitors = parse_gdctl_show(SAMPLE_GDCTL_SHOW_MULTILINE)
+        self.assertEqual(len(monitors), 2)
+        self.assertEqual(monitors[0].connector, "DP-3")
+        self.assertEqual(monitors[0].current_mode, "3840x2160@59.997")
+        self.assertEqual(monitors[1].connector, "Meta-0")
+        self.assertEqual(monitors[1].current_mode, "1x1@60.000")
 
     @patch("away_mode.display._run_cmd")
     def test_wayland_two_step_transition(self, mock_run) -> None:

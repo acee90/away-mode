@@ -38,32 +38,43 @@ def parse_gdctl_show(output: str) -> list[MonitorInfo]:
     """Parse `gdctl show` output to discover connected monitors and their modes."""
     monitors: list[MonitorInfo] = []
     current_conn: str | None = None
+    expect_current_mode = False
     in_logical_primary = False
     logical_primary_conns: set[str] = set()
 
     for line in output.splitlines():
-        # Top-level monitor header e.g. "├──Monitor DP-1 (..." or "└──Monitor Virtual-1"
         m_mon = re.search(r"Monitor\s+([A-Za-z0-9_-]+)", line)
         if m_mon and "Logical monitor" not in line and "Monitors:" not in line:
             conn = m_mon.group(1)
-            if "Logical" not in line:
-                is_virt = conn.lower().startswith("virtual")
-                monitors.append(MonitorInfo(connector=conn, is_virtual=is_virt))
-                current_conn = conn
-                continue
+            is_virt = conn.lower().startswith("virtual")
+            monitors.append(MonitorInfo(connector=conn, is_virtual=is_virt))
+            current_conn = conn
+            expect_current_mode = False
+            continue
 
         if current_conn is not None and "Current mode" in line:
-            # e.g. "│   ├──Current mode: 1920x1080@60.000" or mode ID
             m_mode = re.search(r"(\d+x\d+@[0-9.]+)", line)
             if m_mode and monitors:
                 monitors[-1].current_mode = m_mode.group(1)
+                expect_current_mode = False
+            else:
+                expect_current_mode = True
+            continue
+
+        if expect_current_mode and monitors:
+            m_mode = re.search(r"(\d+x\d+@[0-9.]+)", line)
+            if m_mode:
+                monitors[-1].current_mode = m_mode.group(1)
+            expect_current_mode = False
+            continue
 
         if "Logical monitor" in line:
             current_conn = None
+            expect_current_mode = False
             in_logical_primary = "Primary: yes" in line or "primary" in line.lower()
 
         if in_logical_primary:
-            m_lm_mon = re.search(r"([A-Za-z]+-[A-Za-z0-9-]+|Virtual-\d+)", line)
+            m_lm_mon = re.search(r"([A-Za-z]+-[A-Za-z0-9-]+|Virtual-\d+|Meta-\d+)", line)
             if m_lm_mon:
                 logical_primary_conns.add(m_lm_mon.group(1))
 
@@ -248,12 +259,12 @@ class GnomeWaylandBackend:
             meta = next((m for m in parsed if m.connector.startswith("Meta-")), None)
             if meta is not None:
                 virt = meta.connector
-                virt_mode = meta.current_mode or virt_mode
+                virt_mode = meta.current_mode
             elif create_virtual_if_missing:
                 if self._mutter_virtual is None:
                     self._mutter_virtual = MutterVirtualMonitor()
                 virt, detected_mode = self._mutter_virtual.start()
-                virt_mode = detected_mode or virt_mode
+                virt_mode = detected_mode
 
         return phys, phys_mode, virt, virt_mode
 
