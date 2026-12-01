@@ -47,6 +47,13 @@ class DisplayConfig:
 class PowerConfig:
     inhibit_sleep: bool = True
     manage_gnome_power: bool = True
+    remote_power_profile: str = "adaptive"  # "adaptive", "power-saver", "balanced", "none"
+    adaptive_boost_profile: str = "balanced"
+    adaptive_cpu_high_percent: float = 40.0
+    adaptive_cpu_low_percent: float = 15.0
+    adaptive_boost_hold_sec: float = 10.0
+    adaptive_cooldown_sec: float = 60.0
+    adaptive_poll_sec: float = 5.0
 
 
 @dataclass
@@ -138,7 +145,14 @@ def save_config(cfg: Config, path: str | Path | None = None) -> Path:
         f"virtual_mode = {_toml_str(cfg.display.virtual_mode)}\n\n"
         "[power]\n"
         f"inhibit_sleep = {_toml_bool(cfg.power.inhibit_sleep)}\n"
-        f"manage_gnome_power = {_toml_bool(cfg.power.manage_gnome_power)}\n\n"
+        f"manage_gnome_power = {_toml_bool(cfg.power.manage_gnome_power)}\n"
+        f"remote_power_profile = {_toml_str(cfg.power.remote_power_profile)}\n"
+        f"adaptive_boost_profile = {_toml_str(cfg.power.adaptive_boost_profile)}\n"
+        f"adaptive_cpu_high_percent = {float(cfg.power.adaptive_cpu_high_percent)}\n"
+        f"adaptive_cpu_low_percent = {float(cfg.power.adaptive_cpu_low_percent)}\n"
+        f"adaptive_boost_hold_sec = {float(cfg.power.adaptive_boost_hold_sec)}\n"
+        f"adaptive_cooldown_sec = {float(cfg.power.adaptive_cooldown_sec)}\n"
+        f"adaptive_poll_sec = {float(cfg.power.adaptive_poll_sec)}\n\n"
         "[failsafe]\n"
         f"enabled = {_toml_bool(cfg.failsafe.enabled)}\n"
         f"right_click_count = {int(cfg.failsafe.right_click_count)}\n"

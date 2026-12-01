@@ -19,6 +19,15 @@ virtual_mode = "1920x1080@60.000"
 inhibit_sleep = true
 # Also adjust GNOME gsettings idle-delay/sleep-inactive-ac-type during REMOTE and restore on NORMAL
 manage_gnome_power = true
+# Power profile in REMOTE mode: "adaptive" (power-saver when idle, auto-boost under CPU load),
+# "power-saver", "balanced", or "none"
+remote_power_profile = "adaptive"
+adaptive_boost_profile = "balanced"
+adaptive_cpu_high_percent = 40.0
+adaptive_cpu_low_percent = 15.0
+adaptive_boost_hold_sec = 10.0
+adaptive_cooldown_sec = 60.0
+adaptive_poll_sec = 5.0
 
 [failsafe]
 enabled = true

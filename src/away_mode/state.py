@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -64,14 +64,23 @@ class StateManager:
         with self._lock:
             return self._mode
 
-    def status(self) -> dict[str, str]:
+    def status(self) -> dict[str, Any]:
         with self._lock:
-            return {
+            payload: dict[str, Any] = {
                 "mode": self._mode.value,
                 "state": "on" if self._mode == Mode.REMOTE else "off",
                 "last_reason": self._last_reason,
                 "last_changed_at": self._last_changed_at,
             }
+        telemetry_fn = getattr(self._power, "telemetry", None)
+        if callable(telemetry_fn):
+            try:
+                power_info = telemetry_fn()
+                if power_info:
+                    payload["power"] = power_info
+            except Exception:
+                logger.debug("Failed to collect power telemetry", exc_info=True)
+        return payload
 
     def set_mode(self, target: Mode, reason: str = "manual") -> TransitionResult:
         """Transition idempotently to target mode."""
