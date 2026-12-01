@@ -1,10 +1,15 @@
 import unittest
 
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
 from evdev import ecodes
 
+from away_mode.config import FailsafeConfig
 from away_mode.failsafe import (
     BUS_VIRTUAL,
     EscTapDetector,
+    FailsafeMonitor,
     KeyboardShortcutDetector,
     RightClickDetector,
     is_physical_input_device,
@@ -61,6 +66,50 @@ class TestFailsafe(unittest.TestCase):
         self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=1.0))
         self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=2.5))
         self.assertFalse(det.feed(ecodes.KEY_ESC, 1, timestamp=4.0))
+
+    def test_dpms_wake_sync_ignores_small_jitter(self) -> None:
+        triggers: list[str] = []
+        monitor = FailsafeMonitor(
+            cfg=FailsafeConfig(),
+            on_trigger=triggers.append,
+            should_sync_dpms_wake=lambda: True,
+        )
+        fake_dev = MagicMock()
+        fake_dev.name = "Test Mouse"
+        fake_dev.read.return_value = [
+            SimpleNamespace(type=ecodes.EV_REL, code=ecodes.REL_X, value=1),
+            SimpleNamespace(type=ecodes.EV_REL, code=ecodes.REL_Y, value=-1),
+        ]
+        monitor._handle_device_events("/dev/input/event0", fake_dev, "mouse")
+        self.assertEqual(triggers, [])
+
+    def test_dpms_wake_sync_on_mouse_move(self) -> None:
+        triggers: list[str] = []
+        monitor = FailsafeMonitor(
+            cfg=FailsafeConfig(),
+            on_trigger=triggers.append,
+            should_sync_dpms_wake=lambda: True,
+        )
+        fake_dev = MagicMock()
+        fake_dev.name = "Test Mouse"
+        fake_dev.read.return_value = [
+            SimpleNamespace(type=ecodes.EV_REL, code=ecodes.REL_X, value=60),
+            SimpleNamespace(type=ecodes.EV_REL, code=ecodes.REL_Y, value=50),
+        ]
+        monitor._handle_device_events("/dev/input/event0", fake_dev, "mouse")
+        self.assertEqual(triggers, ["display_woke_to_normal"])
+
+    def test_dpms_wake_sync_ignored_when_inactive(self) -> None:
+        triggers: list[str] = []
+        monitor = FailsafeMonitor(
+            cfg=FailsafeConfig(),
+            on_trigger=triggers.append,
+            should_sync_dpms_wake=lambda: False,
+        )
+        fake_dev = MagicMock()
+        fake_dev.read.return_value = [SimpleNamespace(type=ecodes.EV_REL, code=ecodes.REL_X, value=5)]
+        monitor._handle_device_events("/dev/input/event0", fake_dev, "mouse")
+        self.assertEqual(triggers, [])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,8 @@ class _SavedGnomePower:
     idle_delay: str | None = None
     sleep_ac_type: str | None = None
     sleep_battery_type: str | None = None
+    lock_enabled: str | None = None
+    idle_activation_enabled: str | None = None
 
 
 class PowerManager:
@@ -67,6 +69,10 @@ class PowerManager:
                 sleep_battery_type=self._gsettings_get(
                     "org.gnome.settings-daemon.plugins.power", "sleep-inactive-battery-type"
                 ),
+                lock_enabled=self._gsettings_get("org.gnome.desktop.screensaver", "lock-enabled"),
+                idle_activation_enabled=self._gsettings_get(
+                    "org.gnome.desktop.screensaver", "idle-activation-enabled"
+                ),
             )
             if self._saved_gnome.idle_delay is not None:
                 self._gsettings_set("org.gnome.desktop.session", "idle-delay", "uint32 0")
@@ -76,6 +82,10 @@ class PowerManager:
                 self._gsettings_set(
                     "org.gnome.settings-daemon.plugins.power", "sleep-inactive-battery-type", "'nothing'"
                 )
+            if self._saved_gnome.lock_enabled is not None:
+                self._gsettings_set("org.gnome.desktop.screensaver", "lock-enabled", "false")
+            if self._saved_gnome.idle_activation_enabled is not None:
+                self._gsettings_set("org.gnome.desktop.screensaver", "idle-activation-enabled", "false")
             logger.info("Applied GNOME Always-On power settings")
 
     def enter_normal(self) -> None:
@@ -103,6 +113,14 @@ class PowerManager:
                     "org.gnome.settings-daemon.plugins.power",
                     "sleep-inactive-battery-type",
                     self._saved_gnome.sleep_battery_type,
+                )
+            if self._saved_gnome.lock_enabled is not None:
+                self._gsettings_set("org.gnome.desktop.screensaver", "lock-enabled", self._saved_gnome.lock_enabled)
+            if self._saved_gnome.idle_activation_enabled is not None:
+                self._gsettings_set(
+                    "org.gnome.desktop.screensaver",
+                    "idle-activation-enabled",
+                    self._saved_gnome.idle_activation_enabled,
                 )
             self._saved_gnome = None
             logger.info("Restored original GNOME power settings")

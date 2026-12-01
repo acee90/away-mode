@@ -67,6 +67,11 @@ class AwayModeDaemon:
             self._failsafe = FailsafeMonitor(
                 cfg=cfg.failsafe,
                 on_trigger=self._handle_failsafe_trigger,
+                should_sync_dpms_wake=lambda: (
+                    self._state.mode == Mode.REMOTE
+                    and getattr(self._display, "using_dpms_fallback", False)
+                    and (time.monotonic() - getattr(self._display, "dpms_entered_at", 0.0)) > 2.0
+                ),
             )
             sock_path = Path(cfg.server.socket_path) if cfg.server.socket_path else default_socket_path()
             self._unix_server = UnixControlServer(socket_path=sock_path, state_manager=self._state)

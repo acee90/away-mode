@@ -127,6 +127,38 @@ class EscTapDetector(MultiTapDetector):
         super().__init__(ecodes.KEY_ESC, required_count=required_count, window_sec=window_sec)
 
 
+class MouseMoveWakeDetector:
+    """Detects intentional mouse movement (ignoring 1-2px sensor jitter) within a sliding window."""
+
+    def __init__(self, threshold: int = 100, window_sec: float = 0.8) -> None:
+        self._threshold = max(1, threshold)
+        self._window_sec = window_sec
+        self._samples: deque[tuple[float, int]] = deque()
+        self._total = 0
+
+    def feed(self, delta: int, timestamp: float | None = None) -> bool:
+        """Feed a relative movement delta. Returns True when cumulative movement meets threshold."""
+        if delta == 0:
+            return False
+        now = time.monotonic() if timestamp is None else timestamp
+        cutoff = now - self._window_sec
+        while self._samples and self._samples[0][0] < cutoff:
+            _, old_mag = self._samples.popleft()
+            self._total -= old_mag
+        mag = abs(delta)
+        self._samples.append((now, mag))
+        self._total += mag
+        if self._total >= self._threshold:
+            self._samples.clear()
+            self._total = 0
+            return True
+        return False
+
+    def reset(self) -> None:
+        self._samples.clear()
+        self._total = 0
+
+
 class KeyboardShortcutDetector:
     """Detects physical Ctrl + Alt + M press."""
 
@@ -157,9 +189,11 @@ class FailsafeMonitor:
         self,
         cfg: FailsafeConfig,
         on_trigger: Callable[[str], None],
+        should_sync_dpms_wake: Callable[[], bool] | None = None,
     ) -> None:
         self._cfg = cfg
         self._on_trigger = on_trigger
+        self._should_sync_dpms_wake = should_sync_dpms_wake or (lambda: False)
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._selector = selectors.DefaultSelector()
@@ -172,6 +206,7 @@ class FailsafeMonitor:
             required_count=cfg.esc_press_count,
             window_sec=cfg.time_window_sec,
         )
+        self._mouse_wake = MouseMoveWakeDetector()
         self._kb_detectors: dict[str, KeyboardShortcutDetector] = {}
 
     def start(self) -> None:
@@ -273,6 +308,23 @@ class FailsafeMonitor:
             return
 
         for event in events:
+            if self._should_sync_dpms_wake():
+                woke = False
+                if event.type == ecodes.EV_KEY and event.value == 1:
+                    woke = True
+                elif event.type == ecodes.EV_REL and event.code in (0, 1, 6, 8):
+                    woke = self._mouse_wake.feed(event.value)
+                if woke:
+                    logger.info(
+                        "Physical input detected while in DPMS mode (%s, type=%s, code=%s, value=%s); syncing state to NORMAL",
+                        dev.name,
+                        event.type,
+                        event.code,
+                        event.value,
+                    )
+                    self._mouse_wake.reset()
+                    self._on_trigger("display_woke_to_normal")
+                    return
             if event.type != ecodes.EV_KEY:
                 continue
             if "mouse" in role and self._right_click.feed(event.code, event.value):

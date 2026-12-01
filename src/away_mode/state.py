@@ -89,10 +89,10 @@ class StateManager:
 
             logger.info("Transitioning %s -> %s (reason=%s)", prev.value, target.value, reason)
             if target == Mode.REMOTE:
-                # 1. Activate virtual display as primary, then disable physical monitor
-                self._display.enter_remote()
-                # 2. Inhibit system suspend / idle sleep
+                # 1. Inhibit system suspend / idle sleep & settle GNOME power settings first
                 self._power.enter_remote()
+                # 2. Turn off physical monitor / switch to virtual display
+                self._display.enter_remote()
             else:
                 # 1. Enable physical monitor as primary, then disable virtual display
                 self._display.enter_normal()

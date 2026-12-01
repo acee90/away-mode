@@ -74,6 +74,35 @@ class TestDisplayBackends(unittest.TestCase):
         self.assertEqual(cmds2[0], ["xrandr", "--output", "DP-1", "--primary", "--auto"])
         self.assertEqual(cmds2[1], ["xrandr", "--output", "Virtual-1", "--off"])
 
+    @patch("away_mode.display._set_mutter_power_save")
+    @patch("away_mode.display._run_cmd")
+    def test_wayland_dpms_fallback_when_no_virtual(self, mock_run, mock_power_save) -> None:
+        mock_run.return_value = "Monitors:\n├──Monitor DP-3 (LG)\n│  ├──Current mode: 3840x2160@59.997\n"
+        cfg = DisplayConfig(backend="wayland", virtual_connector="Virtual-1")
+        backend = GnomeWaylandBackend(cfg)
+
+        backend.enter_remote()
+        self.assertTrue(backend.using_dpms_fallback)
+        mock_power_save.assert_called_once_with(3)
+
+        backend.enter_normal()
+        self.assertFalse(backend.using_dpms_fallback)
+        self.assertEqual(mock_power_save.call_args_list[-1].args[0], 0)
+
+    @patch("away_mode.display._run_cmd")
+    def test_x11_dpms_fallback_when_no_virtual(self, mock_run) -> None:
+        mock_run.return_value = "DP-1 connected primary 2560x1440+0+0\n"
+        cfg = DisplayConfig(backend="x11", virtual_connector="Virtual-1")
+        backend = X11Backend(cfg)
+
+        backend.enter_remote()
+        self.assertTrue(backend.using_dpms_fallback)
+        self.assertEqual(mock_run.call_args_list[-1].args[0], ["xset", "dpms", "force", "off"])
+
+        backend.enter_normal()
+        self.assertFalse(backend.using_dpms_fallback)
+        self.assertEqual(mock_run.call_args_list[-1].args[0], ["xset", "dpms", "force", "on"])
+
 
 if __name__ == "__main__":
     unittest.main()

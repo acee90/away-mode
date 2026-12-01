@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -219,17 +220,113 @@ class MutterVirtualMonitor:
             self._bus = None
 
 
+def _get_mutter_power_save() -> int | None:
+    """Read current GNOME Mutter PowerSaveMode via D-Bus, or None if unavailable."""
+    try:
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", ("org.gnome.Mutter.DisplayConfig", "PowerSaveMode")),
+            None,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+        return int(res.unpack()[0])
+    except Exception:
+        return None
+
+
+def _set_mutter_power_save(mode: int) -> None:
+    """Set GNOME Mutter PowerSaveMode via D-Bus (0=ON, 1=STANDBY, 2=SUSPEND, 3=OFF)."""
+    try:
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
+            "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            GLib.Variant("(ssv)", ("org.gnome.Mutter.DisplayConfig", "PowerSaveMode", GLib.Variant("i", mode))),
+            None,
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+    except ImportError:
+        _run_cmd(
+            [
+                "gdbus",
+                "call",
+                "--session",
+                "--dest",
+                "org.gnome.Mutter.DisplayConfig",
+                "--object-path",
+                "/org/gnome/Mutter/DisplayConfig",
+                "--method",
+                "org.freedesktop.DBus.Properties.Set",
+                "org.gnome.Mutter.DisplayConfig",
+                "PowerSaveMode",
+                f"<int32 {mode}>",
+            ]
+        )
+    except Exception as exc:
+        raise DisplayError(f"Failed to set Mutter PowerSaveMode={mode}: {exc}") from exc
+
+
 class GnomeWaylandBackend:
-    """Display controller using GNOME `gdctl` (with automatic Mutter virtual monitor fallback)."""
+    """Display controller using GNOME `gdctl` with PowerSaveMode (DPMS) fallback."""
 
     def __init__(self, cfg: DisplayConfig) -> None:
         self._cfg = cfg
         self._saved_physical_connector = cfg.physical_connector
         self._saved_physical_mode = cfg.physical_mode
-        self._mutter_virtual: MutterVirtualMonitor | None = None
+        self._using_dpms_fallback = False
+        self._dpms_entered_at = 0.0
+        self._dpms_stop_event = threading.Event()
+        self._dpms_keeper_thread: threading.Thread | None = None
 
-    def _detect_monitors(self, create_virtual_if_missing: bool = False) -> tuple[str, str, str, str]:
-        """Return (physical_connector, physical_mode, virtual_connector, virtual_mode)."""
+    def _start_dpms_keeper(self) -> None:
+        self._stop_dpms_keeper()
+        self._dpms_stop_event.clear()
+
+        def _keep() -> None:
+            while not self._dpms_stop_event.wait(0.5):
+                if not self._using_dpms_fallback:
+                    break
+                cur = _get_mutter_power_save()
+                if cur is not None and cur != 3:
+                    logger.info("Mutter PowerSaveMode changed to %s during REMOTE mode; re-applying OFF", cur)
+                    try:
+                        _set_mutter_power_save(3)
+                    except Exception as exc:
+                        logger.warning("Failed to re-apply PowerSaveMode=3: %s", exc)
+
+        self._dpms_keeper_thread = threading.Thread(target=_keep, name="away-mode-dpms-keeper", daemon=True)
+        self._dpms_keeper_thread.start()
+
+    def _stop_dpms_keeper(self) -> None:
+        self._dpms_stop_event.set()
+        if self._dpms_keeper_thread is not None and self._dpms_keeper_thread.is_alive():
+            self._dpms_keeper_thread.join(timeout=1.5)
+        self._dpms_keeper_thread = None
+
+    @property
+    def using_dpms_fallback(self) -> bool:
+        return self._using_dpms_fallback
+
+    @property
+    def dpms_entered_at(self) -> float:
+        return self._dpms_entered_at
+
+    def _detect_monitors(self) -> tuple[str, str, str, str, bool]:
+        """Return (physical_connector, physical_mode, virtual_connector, virtual_mode, has_virtual)."""
         phys = self._saved_physical_connector
         phys_mode = self._saved_physical_mode
         virt = self._cfg.virtual_connector
@@ -251,23 +348,16 @@ class GnomeWaylandBackend:
             if phys_mode:
                 self._saved_physical_mode = phys_mode
 
-        if not phys:
-            raise DisplayError("Could not detect physical monitor connector; set display.physical_connector in config.")
-
-        # Check if configured virtual connector exists; if not, create Mutter virtual monitor on demand
         existing_conns = {m.connector for m in parsed}
-        if virt not in existing_conns:
+        has_virtual = virt in existing_conns
+        if not has_virtual:
             meta = next((m for m in parsed if m.connector.startswith("Meta-")), None)
             if meta is not None:
                 virt = meta.connector
                 virt_mode = meta.current_mode
-            elif create_virtual_if_missing:
-                if self._mutter_virtual is None:
-                    self._mutter_virtual = MutterVirtualMonitor()
-                virt, detected_mode = self._mutter_virtual.start()
-                virt_mode = detected_mode
+                has_virtual = True
 
-        return phys, phys_mode, virt, virt_mode
+        return phys, phys_mode, virt, virt_mode, has_virtual
 
     def _build_monitor_args(self, connector: str, mode: str, primary: bool, right_of: str | None = None) -> list[str]:
         args = ["--logical-monitor"]
@@ -281,7 +371,19 @@ class GnomeWaylandBackend:
         return args
 
     def enter_remote(self) -> None:
-        phys, phys_mode, virt, virt_mode = self._detect_monitors(create_virtual_if_missing=True)
+        phys, phys_mode, virt, virt_mode, has_virtual = self._detect_monitors()
+        if not has_virtual:
+            logger.info("No virtual display found; turning off monitor via GNOME PowerSaveMode (DPMS)")
+            self._using_dpms_fallback = True
+            self._dpms_entered_at = time.monotonic()
+            _set_mutter_power_save(3)
+            self._start_dpms_keeper()
+            return
+
+        self._using_dpms_fallback = False
+        if not phys:
+            raise DisplayError("Could not detect physical monitor connector; set display.physical_connector in config.")
+
         # Step 1: Activate virtual display as primary alongside physical monitor (prevents session drop)
         cmd_step1 = ["gdctl", "set"]
         cmd_step1.extend(self._build_monitor_args(virt, virt_mode, primary=True))
@@ -294,19 +396,21 @@ class GnomeWaylandBackend:
         # Step 2: Disable physical monitor by applying only the virtual display
         cmd_step2 = ["gdctl", "set"]
         cmd_step2.extend(self._build_monitor_args(virt, virt_mode, primary=True))
-        try:
-            _run_cmd(cmd_step2)
-        except DisplayError as exc:
-            if "not found" in str(exc):
-                raise DisplayError(
-                    f"Virtual monitor '{virt}' not found. "
-                    "Enable kernel virtual display (sudo modprobe vkms) or connect a dummy plug."
-                ) from exc
-            raise
+        _run_cmd(cmd_step2)
         logger.info("Switched to REMOTE display: primary=%s, physical=%s OFF", virt, phys)
 
     def enter_normal(self) -> None:
-        phys, phys_mode, virt, virt_mode = self._detect_monitors()
+        if self._using_dpms_fallback:
+            self._using_dpms_fallback = False
+            self._stop_dpms_keeper()
+            _set_mutter_power_save(0)
+            logger.info("Woke monitor via GNOME PowerSaveMode")
+            return
+
+        phys, phys_mode, virt, virt_mode, _ = self._detect_monitors()
+        if not phys:
+            raise DisplayError("Could not detect physical monitor connector; set display.physical_connector in config.")
+
         # Step 1: Activate physical monitor as primary alongside virtual display
         cmd_step1 = ["gdctl", "set"]
         cmd_step1.extend(self._build_monitor_args(phys, phys_mode, primary=True))
@@ -320,34 +424,57 @@ class GnomeWaylandBackend:
         cmd_step2 = ["gdctl", "set"]
         cmd_step2.extend(self._build_monitor_args(phys, phys_mode, primary=True))
         _run_cmd(cmd_step2)
-        if self._mutter_virtual is not None:
-            self._mutter_virtual.stop()
-            self._mutter_virtual = None
         logger.info("Switched to NORMAL display: primary=%s, virtual=%s OFF", phys, virt)
 
 
 class X11Backend:
-    """Display controller using `xrandr`."""
+    """Display controller using `xrandr` with `xset dpms` fallback."""
 
     def __init__(self, cfg: DisplayConfig) -> None:
         self._cfg = cfg
         self._saved_physical_connector = cfg.physical_connector
+        self._using_dpms_fallback = False
+        self._dpms_entered_at = 0.0
 
-    def _detect_physical(self) -> str:
-        if self._saved_physical_connector:
-            return self._saved_physical_connector
+    @property
+    def using_dpms_fallback(self) -> bool:
+        return self._using_dpms_fallback
+
+    @property
+    def dpms_entered_at(self) -> float:
+        return self._dpms_entered_at
+
+    def _query_outputs(self) -> tuple[str, bool]:
         out = _run_cmd(["xrandr", "--query"])
+        phys = self._saved_physical_connector
+        virt = self._cfg.virtual_connector
+        has_virt = False
         for line in out.splitlines():
-            if " connected" in line:
-                conn = line.split()[0]
-                if conn != self._cfg.virtual_connector and not conn.lower().startswith("virtual"):
+            tokens = line.split()
+            if not tokens:
+                continue
+            conn = tokens[0]
+            if conn == virt and ("connected" in line or "disconnected" in line):
+                has_virt = True
+            if not phys and " connected" in line:
+                if conn != virt and not conn.lower().startswith("virtual"):
+                    phys = conn
                     self._saved_physical_connector = conn
-                    return conn
-        raise DisplayError("Could not detect physical X11 output; set display.physical_connector in config.")
+        if not phys:
+            raise DisplayError("Could not detect physical X11 output; set display.physical_connector in config.")
+        return phys, has_virt
 
     def enter_remote(self) -> None:
-        phys = self._detect_physical()
+        phys, has_virt = self._query_outputs()
         virt = self._cfg.virtual_connector
+        if not has_virt:
+            logger.info("No virtual X11 output found; turning off monitor via xset dpms")
+            self._using_dpms_fallback = True
+            self._dpms_entered_at = time.monotonic()
+            _run_cmd(["xset", "dpms", "force", "off"])
+            return
+
+        self._using_dpms_fallback = False
         mode_args = ["--mode", self._cfg.virtual_mode.split("@")[0]] if self._cfg.virtual_mode else ["--auto"]
         # Step 1: Virtual display primary ON
         _run_cmd(["xrandr", "--output", virt, "--primary", *mode_args])
@@ -356,7 +483,13 @@ class X11Backend:
         logger.info("X11 switched to REMOTE display: primary=%s, physical=%s OFF", virt, phys)
 
     def enter_normal(self) -> None:
-        phys = self._detect_physical()
+        if self._using_dpms_fallback:
+            _run_cmd(["xset", "dpms", "force", "on"])
+            self._using_dpms_fallback = False
+            logger.info("X11 woke monitor via xset dpms")
+            return
+
+        phys = self._saved_physical_connector or self._query_outputs()[0]
         virt = self._cfg.virtual_connector
         mode_args = ["--mode", self._cfg.physical_mode.split("@")[0]] if self._cfg.physical_mode else ["--auto"]
         # Step 1: Physical monitor primary ON
