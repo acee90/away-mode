@@ -6,45 +6,38 @@ Ubuntu PC의 모니터를 원격으로 켜고 끄는 도구입니다. 모니터�
 
 - **FR-01. 모니터 켜기·끄기**
   - `away-mode on`은 Away Mode를 시작해 **모니터 OFF**, `away-mode off`는 종료해 **모니터 ON**으로 전환합니다. API의 `mode` 값은 각각 `REMOTE`, `NORMAL`입니다.
-  - 모니터를 끌 때 **가상 디스플레이를 주 모니터로 먼저 활성화한 뒤 물리 모니터 출력을 차단**해 원격 세션을 유지합니다.
+  - 모니터를 끌 때 **가상 디스플레이(`vkms` 또는 Mutter `Meta-0`)를 주 모니터로 먼저 활성화한 뒤 물리 모니터 출력을 차단**해 원격 세션을 유지합니다.
   - `systemd-inhibit` 및 GNOME 전원 설정(`gsettings`)을 통한 절전 방지 및 복원
 - **FR-02. 물리 입력 기반 비상 복구 (Failsafe)**
   - `evdev`를 통해 가상 입력 장치(`uinput`, RustDesk, Sunshine, `BUS_VIRTUAL` 등)를 제외하고 **실제 물리 마우스/키보드**만 감시
-  - `2.5초` 이내 물리 마우스 우클릭(`BTN_RIGHT`) `5회` 연속 감지 시 모니터 켜기
+  - `2.5초` 이내 물리 키보드 `ESC` `3회` 또는 물리 마우스 우클릭(`BTN_RIGHT`) `5회` 연속 감지 시 모니터 켜기
   - 물리 키보드 `Ctrl + Alt + M` 단축키로 모니터 켜기
   - 무선 수신기 분리/재연결 시 크래시 없이 자동 재감시
-- **FR-03. 위치 기반 자동 전환 Webhook**
-  - `X-Token` 헤더 검증 및 CIDR 대역 제한(기본 `100.64.0.0/10` Tailscale CGNAT, `127.0.0.0/8`, 사설 IP 대역)
-  - `POST` 또는 `GET` `/webhook?state=on` / `/webhook?state=off`
+- **FR-03. Cloudflare 릴레이 기반 원격 제어 및 위치 자동화 (기본)**
+  - 별도 VPN(Tailscale)이나 `cloudflared`·포트포워딩 없이 **Cloudflare Workers 릴레이(`away-mode-relay`)**로 아웃바운드 WebSocket 연결
+  - QR 스캔 + 6자리 일회용 코드 페어링으로 **iOS 앱** 및 **웹 앱(PWA)**에서 실시간 상태 확인 및 ON/OFF 조작
+  - iOS 앱(`CoreLocation` 지오펜싱)을 통한 외출 시 자동 OFF / 귀가 시 자동 ON 지원
+  - *(선택 사항)* 로컬/사설망에서 직접 호출하는 HTTP Webhook(`/webhook?state=on|off`, `X-Token` 인증)도 함께 내장
 - **FR-04. 세션 및 재부팅 안전성**
   - `systemd --user` 서비스로 GUI 세션 컨텍스트(`DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`) 유지 및 비정상 종료 시 자동 재시작
   - 데몬 시작/재부팅 시 **모니터 ON**으로 초기화
 
 ## 설치 및 실행
 
-한 줄 명령어로 우분투 서버(`away-mode`)를 바로 설치할 수 있습니다:
+한 줄 명령어로 우분투 서버(`away-mode`) 설치, 릴레이 URL 설정, `systemd --user` 서비스, `input` 그룹/udev 권한, `vkms` 가상 디스플레이, 앱 목록 등록까지 한 번에 완료됩니다. (업데이트 시에도 같은 명령을 다시 실행하세요.)
 
 ```bash
 curl -fsSL https://away-mode-relay.outshinelee.workers.dev/install.sh | bash
 ```
 
-*(직접 클론해서 설치하려면 `./scripts/install.sh`를 실행하세요.)*
-
-물리 입력 장치(`/dev/input/event*`) 감지를 위해 `input` 그룹 권한이 필요합니다:
-
-```bash
-sudo usermod -aG input "$USER"
-sudo cp systemd/99-away-mode-input.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
-# 재로그인 필요
-```
+*(직접 클론해서 설치하려면 `./scripts/install.sh`, 제거하려면 `away-mode uninstall` 또는 `away-mode uninstall --purge`를 실행하세요.)*
 
 ## 설정 (`~/.config/away-mode/config.toml`)
 
-`away-mode init-config` 실행 시 랜덤 `X-Token`과 함께 기본 설정 파일이 생성됩니다.
-Tailscale Webhook을 외부(스마트폰)에서 호출하려면 `[server]`의 `host`를 Tailscale IP(예: `100.x.y.z`) 또는 `0.0.0.0`으로 설정하세요.
+설치 시 `~/.config/away-mode/config.toml`과 랜덤 `X-Token`이 자동 생성되며, `[relay] url`에 기본 Cloudflare 릴레이가 설정됩니다.  
+상단 상태창의 **설정...** 또는 앱 목록의 **Away Mode**에서 자동 시작, 가상 디스플레이, Failsafe 횟수, 릴레이/토큰을 GUI로 수정할 수 있습니다.
 
-## CLI, SSH & Webhook 사용 예시
+## CLI, SSH & 선택적 로컬 Webhook 사용 예시
 
 SSH로 접속한 환경(PC 또는 모바일 SSH 앱)에서는 추가 포트/토큰 없이 로컬 Unix 소켓(`/run/user/$UID/away-mode.sock`)을 통해 즉시 제어할 수 있습니다:
 
@@ -54,18 +47,15 @@ away-mode on       # 모니터 끄기
 away-mode off      # 모니터 켜기
 away-mode toggle
 away-mode status
+away-mode pair     # 6자리 페어링 코드 & QR 출력
 
 # 원격 PC/모바일에서 SSH 원라이너로 제어 (추가 연결 불필요)
 ssh <user>@<host> away-mode on
 ssh <user>@<host> away-mode off
 ssh <user>@<host> away-mode status
 
-# Tailscale 내부망 Webhook 호출 (외출 시)
-curl -X POST "http://100.x.y.z:8765/webhook?state=on" \
-  -H "X-Token: <YOUR_TOKEN>"
-
-# 귀가 시
-curl -X POST "http://100.x.y.z:8765/webhook?state=off" \
+# (선택) 로컬/사설망 직접 Webhook 호출 시
+curl -X POST "http://<로컬_또는_사설망_IP>:8765/webhook?state=on" \
   -H "X-Token: <YOUR_TOKEN>"
 ```
 
