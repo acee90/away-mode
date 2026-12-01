@@ -25,7 +25,11 @@ from away_mode.state import Mode, StateManager, TransitionResult
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DEVICE_PATH = Path.home() / ".config" / "away-mode" / "device.json"
+DEFAULT_DEVICE_PATH = (
+    (Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "away-mode" / "device.json")
+    if os.name == "nt"
+    else (Path.home() / ".config" / "away-mode" / "device.json")
+)
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 

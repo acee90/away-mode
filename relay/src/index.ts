@@ -374,6 +374,21 @@ export default {
       ].join("\n");
       return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
+    if (url.pathname === "/install.ps1") {
+      const script = [
+        `$env:AWAY_MODE_RELAY_URL = "${url.origin}"`,
+        'irm "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/install.ps1" | iex',
+        "",
+      ].join("\n");
+      return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    if (url.pathname === "/uninstall.ps1") {
+      const script = [
+        'irm "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/uninstall.ps1" | iex',
+        "",
+      ].join("\n");
+      return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
 
     if (url.pathname === "/api/pair/init" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as {

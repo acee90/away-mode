@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ class ClientError(RuntimeError):
 
 
 def default_socket_path() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("TEMP", Path.home())) / "away-mode.sock"
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     runtime_path = Path(runtime_dir)
     if runtime_path.is_dir():

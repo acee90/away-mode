@@ -10,8 +10,25 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-import evdev
-from evdev import ecodes
+try:
+    import evdev
+    from evdev import ecodes
+except ImportError:  # Windows / environments without evdev
+    evdev = None  # type: ignore[assignment]
+
+    class _FallbackEcodes:
+        EV_KEY = 1
+        EV_REL = 2
+        EV_ABS = 3
+        BTN_RIGHT = 0x111
+        KEY_ESC = 1
+        KEY_M = 50
+        KEY_LEFTCTRL = 29
+        KEY_RIGHTCTRL = 97
+        KEY_LEFTALT = 56
+        KEY_RIGHTALT = 100
+
+    ecodes = _FallbackEcodes()  # type: ignore[assignment]
 
 from away_mode.config import FailsafeConfig
 

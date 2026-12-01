@@ -83,7 +83,7 @@ def _build_client(args: argparse.Namespace, cfg: Config) -> AwayModeClient:
     sock_path = Path(cfg.server.socket_path) if cfg.server.socket_path else default_socket_path()
     # If neither --ssh nor --url is passed and no local socket exists, fall back to configured HTTP endpoint
     url = args.url or ""
-    if not url and not args.ssh and not sock_path.exists() and Path(args.config or DEFAULT_CONFIG_PATH).exists():
+    if not url and not args.ssh and (sys.platform == "win32" or (not sock_path.exists() and Path(args.config or DEFAULT_CONFIG_PATH).exists())):
         url = _api_base_url(cfg)
     return AwayModeClient(
         ClientConfig(
@@ -111,6 +111,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "uninstall":
         import subprocess
+        import sys as _sys
+
+        if _sys.platform == "win32":
+            script = Path(__file__).resolve().parents[2] / "scripts" / "uninstall.ps1"
+            if not script.exists():
+                print(f"Error: uninstall script not found at {script}", file=sys.stderr)
+                return 1
+            cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+            if args.purge:
+                cmd.append("-Purge")
+            return subprocess.run(cmd, check=False).returncode
 
         script = Path(__file__).resolve().parents[2] / "scripts" / "uninstall.sh"
         if not script.exists():

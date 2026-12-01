@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 
@@ -384,9 +385,16 @@ class MockDisplayBackend:
 def create_display_backend(cfg: DisplayConfig):
     backend = cfg.backend.lower()
     if backend == "auto":
-        session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
-        backend = "x11" if session_type == "x11" else "wayland"
+        if sys.platform == "win32":
+            backend = "windows"
+        else:
+            session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
+            backend = "x11" if session_type == "x11" else "wayland"
 
+    if backend == "windows":
+        from away_mode.windows.display import WindowsDisplayBackend
+
+        return WindowsDisplayBackend(cfg)
     if backend == "wayland":
         return GnomeWaylandBackend(cfg)
     if backend == "x11":

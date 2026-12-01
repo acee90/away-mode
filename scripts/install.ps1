@@ -1,0 +1,130 @@
+#Requires -Version 5.1
+$ErrorActionPreference = "Stop"
+
+$RepoUrl = if ($env:AWAY_MODE_REPO_URL) { $env:AWAY_MODE_REPO_URL } else { "https://github.com/acee90/away-mode.git" }
+$ZipUrl = "https://github.com/acee90/away-mode/archive/refs/heads/main.zip"
+$InstallBase = Join-Path $env:LOCALAPPDATA "away-mode"
+$RepoDir = Join-Path $InstallBase "repo"
+$BinDir = Join-Path $InstallBase "bin"
+$ConfigDir = Join-Path $env:APPDATA "away-mode"
+$ConfigPath = Join-Path $ConfigDir "config.toml"
+
+Write-Host "[1/5] Checking Python 3..."
+$PythonExe = $null
+$PythonwExe = $null
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    $ver = & python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+    if ($ver -and ([version]$ver -ge [version]"3.10")) {
+        $PythonExe = (Get-Command python).Source
+    }
+}
+if (-not $PythonExe -and (Get-Command py -ErrorAction SilentlyContinue)) {
+    $ver = & py -3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+    if ($ver -and ([version]$ver -ge [version]"3.10")) {
+        $PythonExe = (& py -3 -c "import sys; print(sys.executable)").Trim()
+    }
+}
+if (-not $PythonExe) {
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Write-Host "Installing Python 3.12 via winget..."
+        winget install -e --id Python.Python.3.12 --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+        if (Get-Command python -ErrorAction SilentlyContinue) {
+            $PythonExe = (Get-Command python).Source
+        }
+    }
+}
+if (-not $PythonExe) {
+    throw "Python 3.10+ is required. Please install Python from https://www.python.org/ and re-run."
+}
+$PythonwCandidate = Join-Path (Split-Path $PythonExe) "pythonw.exe"
+$PythonwExe = if (Test-Path $PythonwCandidate) { $PythonwCandidate } else { $PythonExe }
+
+Write-Host "[2/5] Fetching away-mode..."
+New-Item -ItemType Directory -Force -Path $InstallBase | Out-Null
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    if (Test-Path (Join-Path $RepoDir ".git")) {
+        git -C $RepoDir pull --ff-only
+    } else {
+        if (Test-Path $RepoDir) { Remove-Item -Recurse -Force $RepoDir }
+        git clone --depth 1 $RepoUrl $RepoDir
+    }
+} else {
+    $ZipPath = Join-Path $InstallBase "main.zip"
+    $ExtractDir = Join-Path $InstallBase "extract"
+    Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
+    if (Test-Path $ExtractDir) { Remove-Item -Recurse -Force $ExtractDir }
+    Expand-Archive -Path $ZipPath -DestinationPath $ExtractDir -Force
+    Remove-Item -Force $ZipPath
+    if (Test-Path $RepoDir) { Remove-Item -Recurse -Force $RepoDir }
+    $ExtractedRoot = Get-ChildItem -Directory $ExtractDir | Select-Object -First 1
+    Move-Item $ExtractedRoot.FullName $RepoDir
+    Remove-Item -Recurse -Force $ExtractDir
+}
+
+Write-Host "[3/5] Installing launchers & PATH..."
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+$SrcPath = Join-Path $RepoDir "src"
+
+@"
+@echo off
+set "PYTHONPATH=$SrcPath;%PYTHONPATH%"
+"$PythonExe" -m away_mode.cli %*
+"@ | Set-Content -Encoding ASCII (Join-Path $BinDir "away-mode.cmd")
+
+@"
+@echo off
+set "PYTHONPATH=$SrcPath;%PYTHONPATH%"
+"$PythonExe" -m away_mode.mcp_server %*
+"@ | Set-Content -Encoding ASCII (Join-Path $BinDir "away-mode-mcp.cmd")
+
+$UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+if (-not $UserPath) { $UserPath = "" }
+if ($UserPath -notlike "*$BinDir*") {
+    $NewPath = if ($UserPath) { "$UserPath;$BinDir" } else { $BinDir }
+    [System.Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+    $env:Path = "$env:Path;$BinDir"
+}
+
+Write-Host "[4/5] Initializing configuration..."
+& (Join-Path $BinDir "away-mode.cmd") init-config
+if ($env:AWAY_MODE_RELAY_URL -and (Test-Path $ConfigPath)) {
+    $RelayUrl = $env:AWAY_MODE_RELAY_URL.Trim()
+    $CfgText = Get-Content -Raw -Encoding UTF8 $ConfigPath
+    if ($CfgText -match "(?ms)\[relay\].*?url\s*=") {
+        $CfgText = [regex]::Replace($CfgText, '(?ms)(\[relay\][^\[]*?url\s*=\s*)"[^"]*"', "`$1`"$RelayUrl`"")
+    } else {
+        $CfgText = $CfgText.TrimEnd() + "`r`n`r`n[relay]`r`nurl = `"$RelayUrl`"`r`n"
+    }
+    Set-Content -Encoding UTF8 -Path $ConfigPath -Value $CfgText
+    Write-Host "Configured relay URL: $RelayUrl"
+}
+
+Write-Host "[5/5] Registering startup & starting away-mode daemon..."
+$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$VbsPath = Join-Path $InstallBase "start-daemon.vbs"
+@"
+Set WshShell = CreateObject("WScript.Shell")
+WshShell.CurrentDirectory = "$RepoDir"
+Set env = WshShell.Environment("PROCESS")
+env("PYTHONPATH") = "$SrcPath"
+WshShell.Run """$PythonwExe"" -m away_mode.cli daemon", 0, False
+"@ | Set-Content -Encoding ASCII $VbsPath
+
+Set-ItemProperty -Path $RunKey -Name "AwayMode" -Value "wscript.exe `"$VbsPath`""
+
+# Stop any existing away-mode daemon before starting fresh
+Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%away_mode.cli daemon%'" -ErrorAction SilentlyContinue | ForEach-Object {
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Start-Process -FilePath "wscript.exe" -ArgumentList "`"$VbsPath`""
+
+$HasVirtual = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "Virtual|Parsec|Idd|VDD|SudoMaker" }
+Write-Host ""
+Write-Host "away-mode installed and running!" -ForegroundColor Green
+Write-Host "Pair device : away-mode pair"
+if (-not $HasVirtual) {
+    Write-Host ""
+    Write-Host "NOTE: No Windows Virtual Display Driver detected yet." -ForegroundColor Yellow
+    Write-Host "To turn off physical monitors during REMOTE mode, install Virtual Display Driver (e.g. MikeTheTech/Virtual-Display-Driver or Parsec VDD)."
+}

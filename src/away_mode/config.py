@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_CONFIG_PATH = Path.home() / ".config" / "away-mode" / "config.toml"
+if sys.platform == "win32":
+    DEFAULT_CONFIG_PATH = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "away-mode" / "config.toml"
+else:
+    DEFAULT_CONFIG_PATH = Path.home() / ".config" / "away-mode" / "config.toml"
 
 
 def default_socket_path() -> Path:
-    """Return the per-user Unix domain socket path (works across GUI and SSH sessions)."""
+    """Return the per-user Unix domain socket path (POSIX only)."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("TEMP", Path.home())) / "away-mode.sock"
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     runtime_path = Path(runtime_dir)
     if runtime_path.is_dir():

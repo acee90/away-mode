@@ -24,13 +24,21 @@ Ubuntu PC의 모니터를 원격으로 켜고 끄는 도구입니다. 모니터�
 
 ## 설치 및 실행
 
-한 줄 명령어로 우분투 서버(`away-mode`) 설치, 릴레이 URL 설정, `systemd --user` 서비스, `input` 그룹/udev 권한, `vkms` 가상 디스플레이, 앱 목록 등록까지 한 번에 완료됩니다. (업데이트 시에도 같은 명령을 다시 실행하세요.)
+**Ubuntu Desktop:**
+한 줄 명령어로 설치/업데이트할 수 있습니다 (`systemd --user`, `input` 그룹/udev, `vkms`, 앱 목록 자동 등록):
 
 ```bash
 curl -fsSL https://away-mode-relay.outshinelee.workers.dev/install.sh | bash
 ```
 
-*(직접 클론해서 설치하려면 `./scripts/install.sh`, 제거하려면 `away-mode uninstall` 또는 `away-mode uninstall --purge`를 실행하세요.)*
+**Windows 10 / 11 (PowerShell):**
+한 줄 명령어로 설치/업데이트할 수 있습니다 (Python 3 확인/설치, 시작 프로그램 등록, 백그라운드 데몬 및 시스템 트레이 실행):
+
+```powershell
+irm https://away-mode-relay.outshinelee.workers.dev/install.ps1 | iex
+```
+
+*(직접 클론해서 설치하려면 Ubuntu는 `./scripts/install.sh`, Windows는 `.\scripts\install.ps1`을 실행하세요. 제거는 `away-mode uninstall` 또는 `away-mode uninstall --purge`로 가능합니다.)*
 
 ## 설정 (`~/.config/away-mode/config.toml`)
 
