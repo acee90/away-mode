@@ -38,6 +38,13 @@ DM_PELSWIDTH = 0x00080000
 DM_PELSHEIGHT = 0x00100000
 DM_DISPLAYFREQUENCY = 0x00400000
 
+HWND_BROADCAST = 0xFFFF
+WM_SYSCOMMAND = 0x0112
+SC_MONITORPOWER = 0xF170
+MONITOR_ON = -1
+MONITOR_OFF = 2
+MOUSEEVENTF_MOVE = 0x0001
+
 
 @dataclass
 class WinDisplayDevice:
@@ -141,6 +148,16 @@ class WindowsDisplayBackend:
     def __init__(self, cfg: DisplayConfig) -> None:
         self._cfg = cfg
         self._saved_physical: list[WinDisplayDevice] = []
+        self._using_dpms_fallback = False
+
+    def _set_monitor_power(self, state: int) -> None:
+        if sys.platform != "win32":
+            return
+        user32 = ctypes.windll.user32
+        user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, state)
+        if state == MONITOR_ON:
+            # Tiny 0-delta mouse move ensures Windows wakes the display reliably
+            user32.mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0)
 
     def _enumerate_displays(self) -> list[WinDisplayDevice]:
         if sys.platform != "win32":
@@ -238,10 +255,12 @@ class WindowsDisplayBackend:
         virtual = next((d for d in devices if d.is_virtual), None)
 
         if virtual is None:
-            raise DisplayError(
-                "No Windows virtual display adapter found. "
-                "Install a Virtual Display Driver (e.g. Parsec VDD / Virtual-Display-Driver) first."
-            )
+            logger.info("No virtual display driver found; turning off monitor via Windows SC_MONITORPOWER")
+            self._using_dpms_fallback = True
+            self._set_monitor_power(MONITOR_OFF)
+            return
+
+        self._using_dpms_fallback = False
         if not physical:
             logger.warning("No active physical display detected; ensuring virtual display is primary")
 
@@ -262,6 +281,12 @@ class WindowsDisplayBackend:
         logger.info("Windows switched to REMOTE display: primary=%s, detached=%s", virtual.device_name, [p.device_name for p in physical])
 
     def enter_normal(self) -> None:
+        if self._using_dpms_fallback:
+            self._set_monitor_power(MONITOR_ON)
+            self._using_dpms_fallback = False
+            logger.info("Windows woke monitor via SC_MONITORPOWER")
+            return
+
         devices = self._enumerate_displays()
         virtual = next((d for d in devices if d.is_virtual and d.attached), None)
         restore_list = self._saved_physical or [d for d in devices if not d.is_virtual]

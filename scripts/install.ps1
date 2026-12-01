@@ -141,6 +141,6 @@ Write-Host "away-mode installed and running!" -ForegroundColor Green
 Write-Host "Pair device : away-mode pair"
 if (-not $HasVirtual) {
     Write-Host ""
-    Write-Host "NOTE: No Windows Virtual Display Driver detected yet." -ForegroundColor Yellow
-    Write-Host "To turn off physical monitors during REMOTE mode, install Virtual Display Driver (e.g. MikeTheTech/Virtual-Display-Driver or Parsec VDD)."
+    Write-Host "NOTE: No virtual display driver detected; using built-in Windows monitor power-off (SC_MONITORPOWER)." -ForegroundColor Yellow
+    Write-Host "      (Install Virtual Display Driver only if you need the screen to stay off during active remote mouse/keyboard input.)"
 }

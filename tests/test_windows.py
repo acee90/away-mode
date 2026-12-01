@@ -59,6 +59,20 @@ class TestWindowsBackend(unittest.TestCase):
             self.assertEqual(applied[1][0][0], r"\\.\DISPLAY2")
             self.assertFalse(applied[1][1]["attach"])
 
+    def test_windows_sc_monitorpower_fallback_without_virtual(self) -> None:
+        backend = WindowsDisplayBackend(DisplayConfig(backend="windows"))
+        phys_only = [
+            WinDisplayDevice(r"\\.\DISPLAY1", "LG HDR 4K", attached=True, primary=True, is_virtual=False, width=1920, height=1080, freq=60),
+        ]
+        power_calls = []
+        with (
+            patch.object(backend, "_enumerate_displays", return_value=phys_only),
+            patch.object(backend, "_set_monitor_power", side_effect=power_calls.append),
+        ):
+            backend.enter_remote()
+            backend.enter_normal()
+        self.assertEqual(power_calls, [2, -1])
+
     def test_windows_power_and_failsafe_instantiation(self) -> None:
         pm = WindowsPowerManager(PowerConfig())
         pm.cleanup()

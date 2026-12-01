@@ -25,7 +25,8 @@ class WindowsPowerManager:
     def enter_remote(self) -> None:
         if not self._cfg.inhibit_sleep or sys.platform != "win32":
             return
-        flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        # Keep system awake (ES_SYSTEM_REQUIRED) without forcing physical display awake
+        flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED
         res = ctypes.windll.kernel32.SetThreadExecutionState(flags)
         if res == 0:
             logger.warning("SetThreadExecutionState(REMOTE) returned 0")
