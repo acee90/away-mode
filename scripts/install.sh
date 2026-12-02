@@ -60,7 +60,8 @@ else
     exit 1
   fi
   if [ -d "${REPO_DIR}/.git" ]; then
-    git -C "${REPO_DIR}" pull --ff-only
+    git -C "${REPO_DIR}" fetch --depth 1 origin main
+    git -C "${REPO_DIR}" reset --hard FETCH_HEAD
   else
     rm -rf "${REPO_DIR}"
     git clone --depth 1 "${REPO_URL}" "${REPO_DIR}"
