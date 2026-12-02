@@ -93,3 +93,21 @@ export function recordFailedAttempt(sql: SqlLike, ip: string, now: number): void
 export function clearFailedAttempts(sql: SqlLike, ip: string): void {
   sql.exec("DELETE FROM claim_attempts WHERE ip = ?", ip);
 }
+
+const RELEASE_PATH_RE =
+  /^\/releases\/(latest|v[0-9A-Za-z._-]+)\/(away-mode-linux-x86_64|away-mode-windows-x86_64\.exe|SHA256SUMS\.txt)$/;
+
+export function parseReleasePath(
+  pathname: string
+): { key: string; tag: string; filename: string; isLatest: boolean } | null {
+  const m = pathname.match(RELEASE_PATH_RE);
+  if (!m) return null;
+  const [, tag, filename] = m;
+  if (tag.includes("..")) return null;
+  return {
+    key: `releases/${tag}/${filename}`,
+    tag,
+    filename,
+    isLatest: tag === "latest",
+  };
+}

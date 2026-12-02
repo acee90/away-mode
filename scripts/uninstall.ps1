@@ -5,14 +5,18 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 $InstallBase = Join-Path $env:LOCALAPPDATA "away-mode"
 $BinDir = Join-Path $InstallBase "bin"
+$ExePath = Join-Path $BinDir "away-mode.exe"
+$LegacyCmd = Join-Path $BinDir "away-mode.cmd"
 $ConfigDir = Join-Path $env:APPDATA "away-mode"
 $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 
 Write-Host "[1/4] Restoring NORMAL display state and stopping daemon..."
-if (Test-Path (Join-Path $BinDir "away-mode.cmd")) {
-    & (Join-Path $BinDir "away-mode.cmd") off | Out-Null
+if (Test-Path $ExePath) {
+    & $ExePath off | Out-Null
+} elseif (Test-Path $LegacyCmd) {
+    & $LegacyCmd off | Out-Null
 }
-Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%away_mode.cli daemon%'" | ForEach-Object {
+Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%away-mode.exe%daemon%' OR CommandLine LIKE '%away_mode.cli daemon%'" | ForEach-Object {
     Stop-Process -Id $_.ProcessId -Force
 }
 

@@ -16,3 +16,4 @@ ios/.build/
 ios/.swiftpm/
 xcuserdata/
 DerivedData/
+rust/target/

@@ -10,6 +10,7 @@ import {
   normalizeCode,
   normalizePairToken,
   normalizePowerProfile,
+  parseReleasePath,
   randomBase64Url,
   randomHex,
   recordFailedAttempt,
@@ -20,6 +21,7 @@ export interface Env {
   DEVICE_RELAY: DurableObjectNamespace<DeviceRelayDO>;
   PAIRING_REGISTRY: DurableObjectNamespace<PairingRegistryDO>;
   ROOM_STORE: DurableObjectNamespace<RoomDO>;
+  RELEASES_BUCKET?: R2Bucket;
 }
 
 interface DeviceState {
@@ -638,7 +640,8 @@ export default {
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         `export AWAY_MODE_RELAY_URL="\${AWAY_MODE_RELAY_URL:-${url.origin}}"`,
-        'curl -fsSL "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/install.sh" | bash',
+        `export AWAY_MODE_RELEASE_BASE_URL="\${AWAY_MODE_RELEASE_BASE_URL:-${url.origin}/releases/latest}"`,
+        'curl -fsSL "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/install.sh" | bash -s -- "$@"',
         "",
       ].join("\n");
       return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -655,6 +658,7 @@ export default {
     if (url.pathname === "/install.ps1") {
       const script = [
         `$env:AWAY_MODE_RELAY_URL = "${url.origin}"`,
+        `$env:AWAY_MODE_RELEASE_BASE_URL = "${url.origin}/releases/latest"`,
         'irm "https://raw.githubusercontent.com/acee90/away-mode/main/scripts/install.ps1" | iex',
         "",
       ].join("\n");
@@ -666,6 +670,40 @@ export default {
         "",
       ].join("\n");
       return new Response(script, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    if (url.pathname.startsWith("/releases/") && (request.method === "GET" || request.method === "HEAD")) {
+      const rel = parseReleasePath(url.pathname);
+      if (!rel || !env.RELEASES_BUCKET) {
+        return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+      }
+      const obj =
+        request.method === "HEAD"
+          ? await env.RELEASES_BUCKET.head(rel.key)
+          : await env.RELEASES_BUCKET.get(rel.key);
+      if (!obj) {
+        return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+      }
+      const headers = new Headers();
+      headers.set(
+        "Content-Type",
+        rel.filename.endsWith(".txt") ? "text/plain; charset=utf-8" : "application/octet-stream"
+      );
+      headers.set(
+        "Cache-Control",
+        rel.isLatest ? "public, max-age=60" : "public, max-age=31536000, immutable"
+      );
+      headers.set("Content-Length", String(obj.size));
+      headers.set("X-Content-Type-Options", "nosniff");
+      if (obj.httpEtag) {
+        headers.set("ETag", obj.httpEtag);
+      }
+      if (!rel.filename.endsWith(".txt")) {
+        headers.set("Content-Disposition", `attachment; filename="${rel.filename}"`);
+      }
+      if (request.method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response((obj as R2ObjectBody).body, { status: 200, headers });
     }
 
     if (url.pathname === "/api/pair/init" && request.method === "POST") {

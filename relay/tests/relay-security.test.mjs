@@ -11,6 +11,7 @@ import {
   normalizeCode,
   normalizePairToken,
   normalizePowerProfile,
+  parseReleasePath,
   randomBase64Url,
   randomHex,
   recordFailedAttempt,
@@ -76,4 +77,30 @@ test("hashTokenTag produces deterministic compact tag", async () => {
   assert.equal(t1, t2);
   assert.notEqual(t1, t3);
   assert.match(t1, /^tok:[0-9a-f]{24}$/);
+});
+
+test("parseReleasePath allows known assets and rejects traversal or unknown files", () => {
+  assert.deepEqual(parseReleasePath("/releases/latest/away-mode-linux-x86_64"), {
+    key: "releases/latest/away-mode-linux-x86_64",
+    tag: "latest",
+    filename: "away-mode-linux-x86_64",
+    isLatest: true,
+  });
+  assert.deepEqual(parseReleasePath("/releases/v0.2.0/away-mode-windows-x86_64.exe"), {
+    key: "releases/v0.2.0/away-mode-windows-x86_64.exe",
+    tag: "v0.2.0",
+    filename: "away-mode-windows-x86_64.exe",
+    isLatest: false,
+  });
+  assert.deepEqual(parseReleasePath("/releases/v0.2.0-rc1/SHA256SUMS.txt"), {
+    key: "releases/v0.2.0-rc1/SHA256SUMS.txt",
+    tag: "v0.2.0-rc1",
+    filename: "SHA256SUMS.txt",
+    isLatest: false,
+  });
+
+  assert.equal(parseReleasePath("/releases/../secret/away-mode-linux-x86_64"), null);
+  assert.equal(parseReleasePath("/releases/v0.2.0..bad/away-mode-linux-x86_64"), null);
+  assert.equal(parseReleasePath("/releases/latest/not-allowed"), null);
+  assert.equal(parseReleasePath("/releases/main/away-mode-linux-x86_64"), null);
 });

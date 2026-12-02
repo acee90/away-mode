@@ -3,6 +3,12 @@
   "name": "away-mode-relay",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
+  "r2_buckets": [
+    {
+      "binding": "RELEASES_BUCKET",
+      "bucket_name": "away-mode-releases"
+    }
+  ],
   "observability": {
     "enabled": true,
     "traces": {
