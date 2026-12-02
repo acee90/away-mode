@@ -65,8 +65,8 @@ rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/away-mode.sock"
 echo "[4/4] Cleaning configuration & system rules..."
 if [ "${PURGE}" -eq 1 ]; then
   rm -rf "${HOME}/.config/away-mode"
-  if [ -f /etc/udev/rules.d/99-away-mode-input.rules ]; then
-    run_sudo rm -f /etc/udev/rules.d/99-away-mode-input.rules || true
+  if [ -f /etc/udev/rules.d/99-away-mode-input.rules ] || [ -f /etc/udev/rules.d/99-away-mode-rapl.rules ]; then
+    run_sudo rm -f /etc/udev/rules.d/99-away-mode-input.rules /etc/udev/rules.d/99-away-mode-rapl.rules || true
     run_sudo udevadm control --reload-rules || true
   fi
   if [ -f /etc/modules-load.d/away-mode-vkms.conf ]; then

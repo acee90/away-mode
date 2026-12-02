@@ -167,6 +167,12 @@ if [ -d /sys/class/drm ] && ! ls /sys/class/drm/card*-Virtual-* >/dev/null 2>&1;
     NEED_VKMS=1
   fi
 fi
+NEED_RAPL=0
+if [ -e /sys/class/powercap/intel-rapl:0/energy_uj ]; then
+  if [ ! -r /sys/class/powercap/intel-rapl:0/energy_uj ] || [ ! -f /etc/udev/rules.d/99-away-mode-rapl.rules ]; then
+    NEED_RAPL=1
+  fi
+fi
 
 run_sudo() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -180,12 +186,17 @@ run_sudo() {
   fi
 }
 
-if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" -eq 1 ]; then
+if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" -eq 1 ] || [ "${NEED_RAPL}" -eq 1 ]; then
   if [ "${NEED_INPUT}" -eq 1 ]; then
     run_sudo usermod -aG input "${USER}" || true
     run_sudo cp "${REPO_DIR}/systemd/99-away-mode-input.rules" /etc/udev/rules.d/99-away-mode-input.rules || true
     run_sudo udevadm control --reload-rules || true
     run_sudo udevadm trigger --subsystem-match=input || true
+  fi
+  if [ "${NEED_RAPL}" -eq 1 ]; then
+    run_sudo cp "${REPO_DIR}/systemd/99-away-mode-rapl.rules" /etc/udev/rules.d/99-away-mode-rapl.rules || true
+    run_sudo udevadm control --reload-rules || true
+    run_sudo chmod a+r /sys/class/powercap/intel-rapl:0/energy_uj || true
   fi
   if [ "${NEED_VKMS}" -eq 1 ]; then
     run_sudo modprobe vkms || true
@@ -195,8 +206,9 @@ if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" 
     run_sudo ln -sf "${BIN_DIR}/away-mode" /usr/local/bin/away-mode || true
     run_sudo ln -sf "${BIN_DIR}/away-mode-mcp" /usr/local/bin/away-mode-mcp || true
   fi
-  systemctl --user restart away-mode.service || true
 fi
+
+systemctl --user restart away-mode.service || true
 
 echo ""
 echo "away-mode installed and running!"
