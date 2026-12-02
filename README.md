@@ -167,7 +167,8 @@ SSH로 접속한 환경(PC 또는 모바일 SSH 앱)에서는 추가 포트나 �
 away-mode on        # 모니터 끄기 (Away Mode 시작)
 away-mode off       # 모니터 켜기 (Away Mode 종료)
 away-mode toggle    # ON/OFF 전환
-away-mode status    # 현재 상태 및 마지막 변경 사유 확인
+away-mode status    # 현재 상태, 실시간 전력/온도 및 절감 요약 확인
+away-mode history   # 일간·주간·월간·분기 전력 절감 기록 확인
 away-mode pair      # 6자리 페어링 코드 & QR 출력
 away-mode gui       # GUI 설정 창 열기
 

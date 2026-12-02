@@ -55,8 +55,10 @@ enum Commands {
     Off,
     /// Toggle physical monitor between ON and OFF
     Toggle,
-    /// Show display, power telemetry, and savings state
+    /// Show current display, power telemetry, and savings summary
     Status,
+    /// Show daily/weekly/monthly/quarterly power savings history
+    History,
     /// Set REMOTE power profile (adaptive, power-saver, balanced, performance, none)
     SetPowerProfile { profile: String },
     /// Generate a 6-digit pairing code and QR for mobile/web pairing
@@ -226,7 +228,12 @@ async fn main() -> Result<()> {
         }
         Commands::Status => {
             let res = build_client(&cli, &cfg).status().await?;
-            println!("{}", serde_json::to_string_pretty(&res)?);
+            println!("{}", serde_json::to_string_pretty(&format_status_output(res))?);
+            Ok(())
+        }
+        Commands::History => {
+            let res = build_client(&cli, &cfg).status().await?;
+            println!("{}", serde_json::to_string_pretty(&format_history_output(&res))?);
             Ok(())
         }
         Commands::SetPowerProfile { profile } => {
@@ -307,5 +314,57 @@ async fn main() -> Result<()> {
             }
         }
         Commands::InitConfig | Commands::Mcp => unreachable!(),
+    }
+}
+
+fn format_status_output(mut val: serde_json::Value) -> serde_json::Value {
+    if let Some(stats) = val
+        .get_mut("power")
+        .and_then(|p| p.get_mut("stats"))
+        .and_then(|s| s.as_object_mut())
+    {
+        stats.remove("history");
+    }
+    val
+}
+
+fn format_history_output(val: &serde_json::Value) -> serde_json::Value {
+    val.get("power")
+        .and_then(|p| p.get("stats"))
+        .and_then(|s| s.get("history"))
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn status_and_history_outputs_are_separated() {
+        let raw = json!({
+            "mode": "NORMAL",
+            "state": "off",
+            "power": {
+                "cpu_power_w": 18.5,
+                "stats": {
+                    "saved_wh": 12.0,
+                    "history": {
+                        "today": { "saved_wh": 12.0 },
+                        "week": { "days": [{"day": "2026-12-02", "saved_wh": 12.0}] }
+                    }
+                }
+            }
+        });
+
+        let st = format_status_output(raw.clone());
+        assert_eq!(st["mode"], json!("NORMAL"));
+        assert_eq!(st["power"]["stats"]["saved_wh"], json!(12.0));
+        assert!(st["power"]["stats"].get("history").is_none());
+
+        let hist = format_history_output(&raw);
+        assert_eq!(hist["today"]["saved_wh"], json!(12.0));
+        assert_eq!(hist["week"]["days"][0]["day"], json!("2026-12-02"));
     }
 }
