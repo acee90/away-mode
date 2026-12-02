@@ -7,6 +7,7 @@ mod power;
 mod relay;
 mod server;
 mod state;
+mod tray;
 
 use crate::client::{AwayModeClient, ClientConfig};
 use crate::config::{default_config_path, default_socket_path, load_config, save_config, Config};
@@ -18,6 +19,7 @@ use crate::server::HttpServerHandle;
 #[cfg(unix)]
 use crate::server::UnixServerHandle;
 use crate::state::{Mode, StateManager};
+use crate::tray::TrayHandle;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -142,7 +144,24 @@ async fn run_daemon(cfg: Config) -> Result<()> {
     );
 
     let relay = RelayAgent::start(cfg.relay.url.clone(), Arc::clone(&sm), None);
+    let (exit_tx, mut exit_rx) = tokio::sync::watch::channel(false);
+    let mut tray = TrayHandle::start(
+        &cfg,
+        &cfg.tray,
+        Arc::clone(&sm),
+        Arc::new(move || {
+            let _ = exit_tx.send(true);
+        }),
+    );
     info!("Starting away-mode Rust daemon (initial mode: {})", sm.mode().as_str());
+
+    let tray_exit = async {
+        while !*exit_rx.borrow() {
+            if exit_rx.changed().await.is_err() {
+                break;
+            }
+        }
+    };
 
     #[cfg(unix)]
     {
@@ -151,14 +170,19 @@ async fn run_daemon(cfg: Config) -> Result<()> {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => info!("Received SIGINT"),
             _ = sigterm.recv() => info!("Received SIGTERM"),
+            _ = tray_exit => info!("Received exit request from system tray"),
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => info!("Received Ctrl+C"),
+            _ = tray_exit => info!("Received exit request from system tray"),
+        }
     }
 
     info!("Stopping away-mode daemon");
+    tray.stop();
     if let Some(r) = relay {
         r.stop();
     }

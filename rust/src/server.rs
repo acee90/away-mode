@@ -84,6 +84,10 @@ const LOCAL_UI_HTML: &str = r##"<!DOCTYPE html>
       if (typeof p.cpu_percent === "number") add("CPU", p.cpu_percent + "%");
       if (typeof p.cpu_temp_c === "number") add("CPU 온도", p.cpu_temp_c + "°C");
       if (typeof p.gpu_temp_c === "number") add("GPU 온도", p.gpu_temp_c + "°C");
+      const today = p.stats && p.stats.history && p.stats.history.today;
+      if (today && typeof today.saved_wh === "number") {
+        add("오늘 절감", today.saved_wh.toFixed(1) + " Wh (" + Math.round(today.saved_won || 0) + "원)");
+      }
     }
     document.getElementById("toggleBtn").addEventListener("click", async () => {
       await fetch("/state?state=toggle", { method: "POST" });
