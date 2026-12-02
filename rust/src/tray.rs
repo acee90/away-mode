@@ -428,8 +428,8 @@ mod windows_tray {
         rt: tokio::runtime::Handle,
         ui_url: String,
         on_exit: Arc<dyn Fn() + Send + Sync>,
-        icon_normal: HICON,
-        icon_remote: HICON,
+        icon_normal: isize,
+        icon_remote: isize,
         taskbar_created_msg: u32,
     }
 
@@ -447,15 +447,15 @@ mod windows_tray {
         }
     }
 
-    fn load_ico(mode: Mode, tag: &str) -> HICON {
+    fn load_ico(mode: Mode, tag: &str) -> isize {
         let dir = std::env::temp_dir().join("away-mode-tray");
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(format!("tray-{tag}.ico"));
         if std::fs::write(&path, build_monitor_ico_bytes(mode)).is_err() {
-            return null_mut();
+            return 0;
         }
         let wpath = wide(&path.to_string_lossy());
-        unsafe { LoadImageW(null_mut(), wpath.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE) as HICON }
+        unsafe { LoadImageW(null_mut(), wpath.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE) as isize }
     }
 
     fn apply_notify_icon(hwnd: HWND, action: u32, ctx: &TrayContext) {
@@ -467,8 +467,8 @@ mod windows_tray {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
         nid.hIcon = match vm.mode {
-            Mode::NORMAL => ctx.icon_normal,
-            Mode::REMOTE => ctx.icon_remote,
+            Mode::NORMAL => ctx.icon_normal as HICON,
+            Mode::REMOTE => ctx.icon_remote as HICON,
         };
         fill_tip(&mut nid.szTip, &vm.tooltip);
         unsafe {
@@ -701,11 +701,11 @@ mod windows_tray {
             TRAY_HWND.store(0, Ordering::SeqCst);
             if let Ok(mut guard) = TRAY_CTX.lock() {
                 if let Some(ctx) = guard.take() {
-                    if !ctx.icon_normal.is_null() {
-                        DestroyIcon(ctx.icon_normal);
+                    if ctx.icon_normal != 0 {
+                        DestroyIcon(ctx.icon_normal as HICON);
                     }
-                    if !ctx.icon_remote.is_null() {
-                        DestroyIcon(ctx.icon_remote);
+                    if ctx.icon_remote != 0 {
+                        DestroyIcon(ctx.icon_remote as HICON);
                     }
                 }
             }
