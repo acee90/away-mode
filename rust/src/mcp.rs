@@ -1,4 +1,4 @@
-use crate::client::{AwayModeClient, ClientConfig};
+use crate::client::AwayModeClient;
 use serde_json::{json, Value};
 use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -112,8 +112,7 @@ pub async fn handle_mcp_request(req: &Value, client: &AwayModeClient) -> Option<
     }
 }
 
-pub async fn run_mcp_stdio() -> anyhow::Result<()> {
-    let client = AwayModeClient::new(ClientConfig::from_env());
+pub async fn run_mcp_stdio(client: AwayModeClient) -> anyhow::Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     let mut lines = BufReader::new(stdin).lines();
@@ -143,6 +142,7 @@ pub async fn run_mcp_stdio() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::ClientConfig;
 
     #[tokio::test]
     async fn mcp_initialize_and_tools_list() {

@@ -1,4 +1,4 @@
-use crate::config::default_socket_path;
+use crate::config::{default_socket_path, Config};
 #[cfg(unix)]
 use crate::server::send_unix_command;
 use anyhow::{anyhow, Result};
@@ -31,6 +31,27 @@ impl ClientConfig {
             ssh_target: env::var("AWAY_MODE_SSH").unwrap_or_default().trim().to_string(),
             timeout: Duration::from_secs(5),
         }
+    }
+
+    pub fn with_config_fallback(mut self, cfg: &Config) -> Self {
+        if self.token.is_empty() && !cfg.server.token.is_empty() {
+            self.token = cfg.server.token.clone();
+        }
+        if !cfg.server.socket_path.is_empty() {
+            self.socket_path = PathBuf::from(&cfg.server.socket_path);
+        }
+        if self.url.is_empty()
+            && self.ssh_target.is_empty()
+            && cfg.server.port > 0
+            && (cfg!(windows) || !self.socket_path.exists())
+        {
+            let host = match cfg.server.host.trim() {
+                "" | "0.0.0.0" | "::" => "127.0.0.1",
+                h => h,
+            };
+            self.url = format!("http://{}:{}", host, cfg.server.port);
+        }
+        self
     }
 }
 
@@ -129,5 +150,58 @@ impl AwayModeClient {
         }
         let stdout = String::from_utf8_lossy(&out.stdout);
         Ok(serde_json::from_str(stdout.trim())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_fallback_populates_http_url_and_token_when_socket_missing() {
+        let mut cfg = Config::default();
+        cfg.server.host = "0.0.0.0".into();
+        cfg.server.port = 9876;
+        cfg.server.token = "tok123".into();
+        cfg.server.socket_path = "/tmp/nonexistent-away-mode-test.sock".into();
+
+        let client_cfg = ClientConfig {
+            socket_path: PathBuf::from("/tmp/nonexistent-away-mode-test.sock"),
+            url: String::new(),
+            token: String::new(),
+            ssh_target: String::new(),
+            timeout: Duration::from_secs(5),
+        }
+        .with_config_fallback(&cfg);
+
+        assert_eq!(client_cfg.url, "http://127.0.0.1:9876");
+        assert_eq!(client_cfg.token, "tok123");
+    }
+
+    #[test]
+    fn config_fallback_preserves_explicit_url_or_ssh() {
+        let mut cfg = Config::default();
+        cfg.server.port = 9876;
+        cfg.server.socket_path = "/tmp/nonexistent-away-mode-test.sock".into();
+
+        let explicit_url = ClientConfig {
+            socket_path: PathBuf::from("/tmp/nonexistent-away-mode-test.sock"),
+            url: "http://100.64.0.2:8765".into(),
+            token: String::new(),
+            ssh_target: String::new(),
+            timeout: Duration::from_secs(5),
+        }
+        .with_config_fallback(&cfg);
+        assert_eq!(explicit_url.url, "http://100.64.0.2:8765");
+
+        let explicit_ssh = ClientConfig {
+            socket_path: PathBuf::from("/tmp/nonexistent-away-mode-test.sock"),
+            url: String::new(),
+            token: String::new(),
+            ssh_target: "user@host".into(),
+            timeout: Duration::from_secs(5),
+        }
+        .with_config_fallback(&cfg);
+        assert_eq!(explicit_ssh.url, "");
     }
 }

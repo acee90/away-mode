@@ -84,16 +84,11 @@ fn build_client(cli: &Cli, cfg: &Config) -> AwayModeClient {
     }
     if let Some(t) = &cli.token {
         c.token = t.clone();
-    } else if c.token.is_empty() && !cfg.server.token.is_empty() {
-        c.token = cfg.server.token.clone();
     }
     if let Some(s) = &cli.ssh {
         c.ssh_target = s.clone();
     }
-    if !cfg.server.socket_path.is_empty() {
-        c.socket_path = PathBuf::from(&cfg.server.socket_path);
-    }
-    AwayModeClient::new(c)
+    AwayModeClient::new(c.with_config_fallback(cfg))
 }
 
 async fn run_daemon(cfg: Config) -> Result<()> {
@@ -206,7 +201,8 @@ async fn main() -> Result<()> {
     }
 
     if let Commands::Mcp = cli.command {
-        return mcp::run_mcp_stdio().await;
+        let cfg = load_config(Some(&cfg_path)).unwrap_or_default();
+        return mcp::run_mcp_stdio(build_client(&cli, &cfg)).await;
     }
 
     let cfg = load_config(Some(&cfg_path))?;
