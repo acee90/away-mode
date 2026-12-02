@@ -65,6 +65,40 @@ class AwayModeClient:
     def toggle(self) -> dict[str, Any]:
         return self._execute("toggle")
 
+    def set_power_profile(self, profile: str) -> dict[str, Any]:
+        clean = profile.strip().lower()
+        if self._cfg.ssh_target:
+            return self._via_ssh("status")
+        if self._cfg.url:
+            base = self._cfg.url.rstrip("/")
+            url = f"{base}/power_profile"
+            headers = {
+                "User-Agent": "away-mode-client/0.1.0",
+                "Content-Type": "application/json",
+            }
+            if self._cfg.token:
+                headers["X-Token"] = self._cfg.token
+            req = urllib.request.Request(
+                url,
+                data=json.dumps({"profile": clean}).encode("utf-8"),
+                method="POST",
+                headers=headers,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self._cfg.timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                raise ClientError(f"HTTP {exc.code}: {body}") from exc
+            except urllib.error.URLError as exc:
+                raise ClientError(f"HTTP connection failed ({url}): {exc.reason}") from exc
+        sock = self._cfg.socket_path or default_socket_path()
+        if sock.exists():
+            return self._via_unix(sock, "set_power_profile", extra={"profile": clean})
+        raise ClientError(
+            f"Cannot reach away-mode daemon (no socket at {sock}, no AWAY_MODE_URL, no AWAY_MODE_SSH)."
+        )
+
     def _execute(self, action: str) -> dict[str, Any]:
         if self._cfg.ssh_target:
             return self._via_ssh(action)
@@ -77,12 +111,15 @@ class AwayModeClient:
             f"Cannot reach away-mode daemon (no socket at {sock}, no AWAY_MODE_URL, no AWAY_MODE_SSH)."
         )
 
-    def _via_unix(self, sock_path: Path, action: str) -> dict[str, Any]:
+    def _via_unix(self, sock_path: Path, action: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(self._cfg.timeout)
                 sock.connect(str(sock_path))
-                payload = json.dumps({"action": action, "reason": "client"}) + "\n"
+                body: dict[str, Any] = {"action": action, "reason": "client"}
+                if extra:
+                    body.update(extra)
+                payload = json.dumps(body) + "\n"
                 sock.sendall(payload.encode("utf-8"))
                 chunks: list[bytes] = []
                 while True:

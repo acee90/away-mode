@@ -34,12 +34,27 @@ final class AwayModeCoreTests: XCTestCase {
     }
 
     func testDeviceStateDecodesPowerTelemetry() throws {
-        let raw = #"{"deviceOnline":true,"mode":"REMOTE","lastReason":"display_woke_to_normal","lastChangedAt":"","power":{"profile":"power-saver","profile_mode":"adaptive","cpu_percent":12.5,"mem_used_percent":40.0,"cpu_temp_c":42.1,"gpu_temp_c":39.0,"gpu_power_w":11.2}}"#
+        let raw = #"{"deviceOnline":true,"mode":"REMOTE","lastReason":"display_woke_to_normal","lastChangedAt":"","power":{"profile":"power-saver","profile_mode":"adaptive","cpu_rapl_available":true,"cpu_percent":12.5,"mem_used_percent":40.0,"cpu_temp_c":42.1,"gpu_temp_c":39.0,"cpu_power_w":18.2,"gpu_power_w":3.0,"total_power_w":21.2,"stats":{"normal_avg_w":42.5,"remote_avg_w":21.0,"monitor_est_w":30.0,"delta_w":51.5,"delta_percent":71,"saved_wh":114.2,"saved_won":22.8}}}"#
         let state = try JSONDecoder().decode(DeviceState.self, from: Data(raw.utf8))
         XCTAssertEqual(state.changeSource, "물리 입력으로 복귀")
         XCTAssertEqual(state.power?.profileLabel, "절전")
         XCTAssertEqual(state.power?.cpuPercent, 12.5)
-        XCTAssertEqual(state.power?.gpuPowerW, 11.2)
+        XCTAssertEqual(state.power?.cpuPowerW, 18.2)
+        XCTAssertEqual(state.power?.gpuPowerW, 3.0)
+        XCTAssertEqual(state.power?.totalPowerW, 21.2)
+        XCTAssertEqual(state.power?.stats?.deltaPercent, 71)
+        XCTAssertEqual(state.power?.stats?.savedWh, 114.2)
+    }
+
+    func testParseRoomLinkValidatesInviteFormat() throws {
+        let invite = try RelayAddress.parseRoomLink("https://relay.example/room/a9f3bc12#roomTok_ABC")
+        XCTAssertEqual(invite.relay, relay)
+        XCTAssertEqual(invite.roomId, "a9f3bc12")
+        XCTAssertEqual(invite.roomToken, "roomTok_ABC")
+
+        for invalid in ["https://relay.example/room/a9f3bc12", "https://relay.example/room/#tok", "http://relay.example/room/abc#tok"] {
+            XCTAssertThrowsError(try RelayAddress.parseRoomLink(invalid))
+        }
     }
 
     func testReclaimPreservesSettingsAndRemovingOnePCPreservesTheOther() throws {

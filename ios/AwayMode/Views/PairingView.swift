@@ -76,6 +76,20 @@ struct PairingView: View {
         .sheet(isPresented: $scanning) {
             QRScannerView { value in
                 scanning = false
+                if let invite = try? RelayAddress.parseRoomLink(value) {
+                    address = invite.relay.absoluteString
+                    codeFocused = false
+                    pairing = true
+                    error = nil
+                    Task {
+                        defer { pairing = false }
+                        do {
+                            _ = try await store.importRoom(invite: invite)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                    return
+                }
                 do {
                     let qr = try RelayAddress.parseQR(value)
                     address = qr.relay.absoluteString

@@ -9,6 +9,7 @@ import {
   isRateLimited,
   normalizeCode,
   normalizePairToken,
+  normalizePowerProfile,
   randomBase64Url,
   randomHex,
   recordFailedAttempt,
@@ -284,9 +285,9 @@ export class DeviceRelayDO extends DurableObject<Env> {
     });
   }
 
-  private forwardCommandToDevice(action: string): boolean {
+  private forwardCommandToDevice(action: string, extra?: Record<string, unknown>): boolean {
     const devices = this.ctx.getWebSockets("device");
-    const msg = JSON.stringify({ type: "command", action });
+    const msg = JSON.stringify({ type: "command", action, ...(extra || {}) });
     let sent = false;
     for (const ws of devices) {
       try {
@@ -371,8 +372,15 @@ export class DeviceRelayDO extends DurableObject<Env> {
           headers: { "Cache-Control": "no-store" },
         });
       }
-      const body = (await request.json().catch(() => ({}))) as { action?: string };
+      const body = (await request.json().catch(() => ({}))) as { action?: string; profile?: string };
       const action = (body.action || "").toLowerCase();
+      if (action === "set_power_profile") {
+        const profile = normalizePowerProfile(body.profile);
+        if (!profile) return Response.json({ error: "invalid_profile" }, { status: 400 });
+        const sent = this.forwardCommandToDevice("set_power_profile", { profile });
+        if (!sent) return Response.json({ error: "device_offline" }, { status: 503 });
+        return Response.json({ ok: true, action, profile });
+      }
       if (!["on", "off", "toggle", "status"].includes(action)) {
         return Response.json({ error: "invalid_action" }, { status: 400 });
       }
@@ -427,7 +435,10 @@ export class DeviceRelayDO extends DurableObject<Env> {
     if (tags.includes("client")) {
       if (data.type === "command") {
         const action = String(data.action || "").toLowerCase();
-        if (["on", "off", "toggle", "status"].includes(action)) {
+        if (action === "set_power_profile") {
+          const profile = normalizePowerProfile(data.profile);
+          if (profile) this.forwardCommandToDevice("set_power_profile", { profile });
+        } else if (["on", "off", "toggle", "status"].includes(action)) {
           this.forwardCommandToDevice(action);
         }
       }

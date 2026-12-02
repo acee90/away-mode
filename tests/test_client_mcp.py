@@ -58,7 +58,13 @@ class TestClientAndMCP(unittest.TestCase):
                 names = [t["name"] for t in list_resp["result"]["tools"]]
                 self.assertEqual(
                     names,
-                    ["away_mode_status", "away_mode_on", "away_mode_off", "away_mode_toggle"],
+                    [
+                        "away_mode_status",
+                        "away_mode_on",
+                        "away_mode_off",
+                        "away_mode_toggle",
+                        "away_mode_set_power_profile",
+                    ],
                 )
 
                 call_on = mcp.handle_request(
@@ -67,6 +73,16 @@ class TestClientAndMCP(unittest.TestCase):
                 self.assertFalse(call_on["result"]["isError"])
                 payload = json.loads(call_on["result"]["content"][0]["text"])
                 self.assertEqual(payload["mode"], "REMOTE")
+
+                call_prof = mcp.handle_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "tools/call",
+                        "params": {"name": "away_mode_set_power_profile", "arguments": {"profile": "power-saver"}},
+                    }
+                )
+                self.assertFalse(call_prof["result"]["isError"])
             finally:
                 unix_srv.stop()
 

@@ -38,6 +38,11 @@ enum RelayWebSocketClient {
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
+    static func sendPowerProfile(_ profile: PowerProfileMode, on socket: URLSessionWebSocketTask) async throws {
+        let data = try JSONEncoder().encode(["type": "command", "action": "set_power_profile", "profile": profile.rawValue])
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
     static func snapshot(for device: PairingCredentials, session: URLSession) async throws -> DeviceState {
         let socket = try open(for: device, session: session)
         let timeout = Task {

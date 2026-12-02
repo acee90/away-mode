@@ -6,6 +6,7 @@ import logging
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,104 @@ logger = logging.getLogger(__name__)
 
 _CPU_TEMP_DRIVERS = ("k10temp", "coretemp", "zenpower", "cpu_thermal")
 _GPU_DRIVERS = ("amdgpu", "radeon", "nouveau")
+VALID_POWER_PROFILES = ("adaptive", "power-saver", "balanced", "performance", "none")
+
+
+def _find_rapl_pkg_dir(rapl_root: Path = Path("/sys/class/powercap")) -> Path | None:
+    for candidate in (rapl_root / "intel-rapl:0", rapl_root / "intel-rapl" / "intel-rapl:0"):
+        if (candidate / "energy_uj").exists():
+            return candidate
+    return None
+
+
+def read_cpu_rapl_uj(rapl_root: Path = Path("/sys/class/powercap")) -> tuple[int, int] | None:
+    """Read (energy_uj, max_energy_range_uj) from Linux powercap RAPL, or None if unreadable."""
+    pkg = _find_rapl_pkg_dir(rapl_root)
+    if pkg is None:
+        return None
+    try:
+        energy_uj = int((pkg / "energy_uj").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    max_range = 0
+    try:
+        max_range = int((pkg / "max_energy_range_uj").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pass
+    return energy_uj, max_range
+
+
+def is_rapl_readable(rapl_root: Path = Path("/sys/class/powercap")) -> bool:
+    """Return True if CPU RAPL energy counter is readable by the current user."""
+    return read_cpu_rapl_uj(rapl_root) is not None
+
+
+def compute_rapl_watts(prev_uj: int, curr_uj: int, dt_sec: float, max_range_uj: int = 0) -> float | None:
+    """Convert two RAPL energy_uj readings separated by dt_sec into Watts."""
+    if dt_sec <= 0:
+        return None
+    delta = curr_uj - prev_uj
+    if delta < 0:
+        if max_range_uj > 0:
+            delta += max_range_uj
+        else:
+            return None
+    watts = delta / (dt_sec * 1_000_000.0)
+    return round(max(0.0, watts), 1)
+
+
+class PowerStatsTracker:
+    """Tracks measured PC wattage in NORMAL vs REMOTE mode and estimates savings."""
+
+    def __init__(self, monitor_watts: float = 30.0, won_per_kwh: float = 200.0) -> None:
+        self._monitor_watts = monitor_watts
+        self._won_per_kwh = won_per_kwh
+        self._lock = threading.Lock()
+        self._normal_energy_ws = 0.0
+        self._normal_sec = 0.0
+        self._normal_samples = 0
+        self._remote_energy_ws = 0.0
+        self._remote_sec = 0.0
+        self._remote_samples = 0
+        self._saved_wh = 0.0
+
+    def record(self, mode: str, pc_watts: float, dt_sec: float) -> None:
+        if dt_sec <= 0 or pc_watts < 0:
+            return
+        with self._lock:
+            if mode == "REMOTE":
+                self._remote_energy_ws += pc_watts * dt_sec
+                self._remote_sec += dt_sec
+                self._remote_samples += 1
+                normal_avg = (self._normal_energy_ws / self._normal_sec) if self._normal_sec > 0 else pc_watts
+                pc_delta = max(0.0, normal_avg - pc_watts)
+                self._saved_wh += ((pc_delta + self._monitor_watts) * dt_sec) / 3600.0
+            else:
+                self._normal_energy_ws += pc_watts * dt_sec
+                self._normal_sec += dt_sec
+                self._normal_samples += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            normal_avg = round(self._normal_energy_ws / self._normal_sec, 1) if self._normal_sec > 0 else None
+            remote_avg = round(self._remote_energy_ws / self._remote_sec, 1) if self._remote_sec > 0 else None
+            out: dict[str, Any] = {
+                "monitor_est_w": round(self._monitor_watts, 1),
+                "saved_wh": round(self._saved_wh, 1),
+                "saved_won": round((self._saved_wh / 1000.0) * self._won_per_kwh, 1),
+                "normal_samples": self._normal_samples,
+                "remote_samples": self._remote_samples,
+            }
+            if normal_avg is not None:
+                out["normal_avg_w"] = normal_avg
+            if remote_avg is not None:
+                out["remote_avg_w"] = remote_avg
+            if normal_avg is not None and remote_avg is not None:
+                normal_total = normal_avg + self._monitor_watts
+                delta_w = round(max(0.0, normal_total - remote_avg), 1)
+                out["delta_w"] = delta_w
+                out["delta_percent"] = int(round((delta_w / normal_total) * 100)) if normal_total > 0 else 0
+            return out
 
 
 def read_cpu_times(proc_stat: Path = Path("/proc/stat")) -> tuple[int, int] | None:
@@ -186,8 +285,17 @@ class PowerManager:
         self._saved_power_profile: str | None = None
         self._adaptive_stop = threading.Event()
         self._adaptive_thread: threading.Thread | None = None
+        self._monitor_stop = threading.Event()
+        self._monitor_thread: threading.Thread | None = None
+        self._on_telemetry_update: Callable[[], None] | None = None
         self._last_cpu_percent: float | None = None
         self._last_cpu_times: tuple[int, int] | None = read_cpu_times()
+        self._last_cpu_power_w: float | None = None
+        self._last_rapl: tuple[int, int, float] | None = None
+        rapl_init = read_cpu_rapl_uj()
+        if rapl_init is not None:
+            self._last_rapl = (rapl_init[0], rapl_init[1], time.monotonic())
+        self._stats = PowerStatsTracker()
 
     @staticmethod
     def _gsettings_get(schema: str, key: str) -> str | None:
@@ -252,6 +360,11 @@ class PowerManager:
                                 next_profile,
                                 cpu_pct,
                             )
+                            if self._on_telemetry_update is not None:
+                                try:
+                                    self._on_telemetry_update()
+                                except Exception:
+                                    pass
                 prev = curr
 
         self._adaptive_thread = threading.Thread(target=_loop, name="away-mode-power-adaptive", daemon=True)
@@ -262,6 +375,85 @@ class PowerManager:
         if self._adaptive_thread is not None and self._adaptive_thread.is_alive():
             self._adaptive_thread.join(timeout=2.0)
         self._adaptive_thread = None
+
+    def _sample_power_step(self, mode: str, dt_override: float | None = None) -> None:
+        now = time.monotonic()
+        curr_times = read_cpu_times()
+        if self._last_cpu_times is not None and curr_times is not None:
+            self._last_cpu_percent = compute_cpu_percent(self._last_cpu_times, curr_times)
+        if curr_times is not None:
+            self._last_cpu_times = curr_times
+
+        rapl_now = read_cpu_rapl_uj()
+        if rapl_now is not None:
+            if self._last_rapl is not None:
+                prev_uj, prev_max, prev_t = self._last_rapl
+                dt = dt_override if dt_override is not None else (now - prev_t)
+                cpu_w = compute_rapl_watts(prev_uj, rapl_now[0], dt, max_range_uj=rapl_now[1] or prev_max)
+                if cpu_w is not None:
+                    self._last_cpu_power_w = cpu_w
+            self._last_rapl = (rapl_now[0], rapl_now[1], now)
+
+        hw = read_hwmon_telemetry()
+        gpu_w = hw.get("gpu_power_w")
+        cpu_w = self._last_cpu_power_w
+        if cpu_w is not None or gpu_w is not None:
+            total_w = round((cpu_w or 0.0) + (gpu_w or 0.0), 1)
+            dt_stat = dt_override if dt_override is not None else 10.0
+            self._stats.record(mode, total_w, dt_stat)
+
+    def start_monitoring(
+        self,
+        get_mode: Callable[[], str],
+        on_update: Callable[[], None] | None = None,
+        interval_sec: float = 10.0,
+    ) -> None:
+        self.stop_monitoring()
+        self._on_telemetry_update = on_update
+        self._monitor_stop.clear()
+        poll = max(2.0, interval_sec)
+
+        def _loop() -> None:
+            last_t = time.monotonic()
+            while not self._monitor_stop.wait(poll):
+                now = time.monotonic()
+                dt = max(0.5, now - last_t)
+                last_t = now
+                try:
+                    self._sample_power_step(get_mode(), dt_override=dt)
+                    if self._on_telemetry_update is not None:
+                        self._on_telemetry_update()
+                except Exception:
+                    logger.debug("Power telemetry sampling error", exc_info=True)
+
+        self._monitor_thread = threading.Thread(target=_loop, name="away-mode-power-monitor", daemon=True)
+        self._monitor_thread.start()
+
+    def stop_monitoring(self) -> None:
+        self._monitor_stop.set()
+        if self._monitor_thread is not None and self._monitor_thread.is_alive():
+            self._monitor_thread.join(timeout=2.0)
+        self._monitor_thread = None
+
+    def set_power_profile_mode(self, profile_mode: str, is_remote: bool) -> str:
+        mode = (profile_mode or "").strip().lower()
+        if mode not in VALID_POWER_PROFILES:
+            raise ValueError(f"Unsupported power profile mode: {profile_mode}")
+        self._cfg.remote_power_profile = mode
+        if is_remote:
+            self._stop_adaptive_profile()
+            if mode == "none":
+                if self._saved_power_profile is not None:
+                    self._power_profile_set(self._saved_power_profile)
+            else:
+                if self._saved_power_profile is None:
+                    self._saved_power_profile = self._power_profile_get()
+                if mode == "adaptive":
+                    self._power_profile_set("power-saver")
+                    self._start_adaptive_profile()
+                else:
+                    self._power_profile_set(mode)
+        return mode
 
     def enter_remote(self) -> None:
         if self._cfg.inhibit_sleep and self._inhibit_proc is None:
@@ -372,6 +564,7 @@ class PowerManager:
         """Return current power profile, CPU/RAM load, and thermal/wattage sensors."""
         data: dict[str, Any] = {
             "profile_mode": (self._cfg.remote_power_profile or "none").strip().lower(),
+            "cpu_rapl_available": is_rapl_readable(),
         }
         profile = self._power_profile_get()
         if profile is not None:
@@ -390,10 +583,19 @@ class PowerManager:
             data["mem_used_percent"] = mem_pct
 
         data.update(read_hwmon_telemetry())
+        if self._last_cpu_power_w is not None:
+            data["cpu_power_w"] = self._last_cpu_power_w
+        if "cpu_power_w" in data or "gpu_power_w" in data:
+            data["total_power_w"] = round(float(data.get("cpu_power_w", 0.0)) + float(data.get("gpu_power_w", 0.0)), 1)
+
+        stats = self._stats.snapshot()
+        if stats:
+            data["stats"] = stats
         return data
 
     def cleanup(self) -> None:
         """Ensure inhibitor lock and power settings are restored on shutdown."""
+        self.stop_monitoring()
         self.enter_normal()
 
 

@@ -10,6 +10,7 @@ import {
   isRateLimited,
   normalizeCode,
   normalizePairToken,
+  normalizePowerProfile,
   randomBase64Url,
   randomHex,
   recordFailedAttempt,
@@ -40,6 +41,9 @@ test("pairing code and token normalization", () => {
   assert.equal(normalizePairToken("bad token with spaces!"), "");
   assert.equal(randomHex(16).length, 32);
   assert.equal(sanitizeDeviceName("  ubuntu-pc  "), "ubuntu-pc");
+  assert.equal(normalizePowerProfile(" Power-Saver "), "power-saver");
+  assert.equal(normalizePowerProfile("adaptive"), "adaptive");
+  assert.equal(normalizePowerProfile("invalid"), "");
 });
 
 test("IP rate limiting blocks after max failures and resets after clear or window", () => {

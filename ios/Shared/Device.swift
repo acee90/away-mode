@@ -16,23 +16,68 @@ enum PCCommand: String, Codable {
     var title: String { self == .turnMonitorOn ? "모니터 켜기" : "모니터 끄기" }
 }
 
+enum PowerProfileMode: String, CaseIterable, Codable, Identifiable {
+    case adaptive
+    case powerSaver = "power-saver"
+    case balanced
+    case performance
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .adaptive: return "자동"
+        case .powerSaver: return "절전"
+        case .balanced: return "균형"
+        case .performance: return "고성능"
+        }
+    }
+}
+
+struct PowerStats: Decodable, Equatable {
+    var normalAvgW: Double? = nil
+    var remoteAvgW: Double? = nil
+    var monitorEstW: Double? = nil
+    var deltaW: Double? = nil
+    var deltaPercent: Int? = nil
+    var savedWh: Double? = nil
+    var savedWon: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case normalAvgW = "normal_avg_w"
+        case remoteAvgW = "remote_avg_w"
+        case monitorEstW = "monitor_est_w"
+        case deltaW = "delta_w"
+        case deltaPercent = "delta_percent"
+        case savedWh = "saved_wh"
+        case savedWon = "saved_won"
+    }
+}
+
 struct PowerTelemetry: Decodable, Equatable {
     var profile: String? = nil
     var profileMode: String? = nil
+    var cpuRaplAvailable: Bool? = nil
     var cpuPercent: Double? = nil
     var memUsedPercent: Double? = nil
     var cpuTempC: Double? = nil
     var gpuTempC: Double? = nil
+    var cpuPowerW: Double? = nil
     var gpuPowerW: Double? = nil
+    var totalPowerW: Double? = nil
+    var stats: PowerStats? = nil
 
     enum CodingKeys: String, CodingKey {
         case profile
         case profileMode = "profile_mode"
+        case cpuRaplAvailable = "cpu_rapl_available"
         case cpuPercent = "cpu_percent"
         case memUsedPercent = "mem_used_percent"
         case cpuTempC = "cpu_temp_c"
         case gpuTempC = "gpu_temp_c"
+        case cpuPowerW = "cpu_power_w"
         case gpuPowerW = "gpu_power_w"
+        case totalPowerW = "total_power_w"
+        case stats
     }
 
     var profileLabel: String {

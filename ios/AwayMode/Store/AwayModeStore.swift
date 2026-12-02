@@ -73,6 +73,41 @@ final class AwayModeStore {
         try save(updated)
     }
 
+    func importRoom(link: String) async throws -> Int {
+        let invite = try RelayAddress.parseRoomLink(link)
+        return try await importRoom(invite: invite)
+    }
+
+    func importRoom(invite: RelayAddress.RoomInvite) async throws -> Int {
+        let devices = try await api.fetchRoom(invite)
+        guard !devices.isEmpty else { throw ConfigurationError("가져올 PC가 없는 Room입니다.") }
+        var updated = roster
+        for item in devices {
+            updated.pair(relay: invite.relay, deviceId: item.deviceId, token: item.clientToken, name: item.name)
+        }
+        try save(updated)
+        return devices.count
+    }
+
+    func setPowerProfile(_ profile: PowerProfileMode) {
+        guard let selected else { return }
+        if let socket {
+            Task {
+                do {
+                    try await RelayWebSocketClient.sendPowerProfile(profile, on: socket)
+                } catch {
+                    do { try await api.setPowerProfile(profile, device: selected) }
+                    catch { self.notice = error.localizedDescription }
+                }
+            }
+        } else {
+            Task {
+                do { try await api.setPowerProfile(profile, device: selected) }
+                catch { self.notice = error.localizedDescription }
+            }
+        }
+    }
+
     func select(_ id: UUID) {
         guard roster.devices.contains(where: { $0.id == id }), id != roster.selectedID else { return }
         var updated = roster

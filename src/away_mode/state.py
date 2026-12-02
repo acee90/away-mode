@@ -53,11 +53,36 @@ class StateManager:
         self._last_reason = "boot_init"
         self._last_changed_at = datetime.now(timezone.utc).isoformat()
         self._listeners: list[Callable[[TransitionResult], None]] = []
+        self._telemetry_listeners: list[Callable[[], None]] = []
 
     def subscribe(self, callback: Callable[[TransitionResult], None]) -> None:
         """Register a callback invoked after every actual state transition."""
         with self._lock:
             self._listeners.append(callback)
+
+    def subscribe_telemetry(self, callback: Callable[[], None]) -> None:
+        """Register a callback invoked when power telemetry or profile settings change."""
+        with self._lock:
+            self._telemetry_listeners.append(callback)
+
+    def notify_telemetry(self) -> None:
+        with self._lock:
+            listeners = list(self._telemetry_listeners)
+        for cb in listeners:
+            try:
+                cb()
+            except Exception:
+                logger.exception("Telemetry listener failed")
+
+    def set_power_profile(self, profile_mode: str, reason: str = "manual") -> dict[str, Any]:
+        """Update remote power profile mode and notify telemetry listeners."""
+        with self._lock:
+            setter = getattr(self._power, "set_power_profile_mode", None)
+            if callable(setter):
+                setter(profile_mode, is_remote=(self._mode == Mode.REMOTE))
+                logger.info("Power profile mode set to '%s' (reason=%s)", profile_mode, reason)
+        self.notify_telemetry()
+        return self.status()
 
     @property
     def mode(self) -> Mode:

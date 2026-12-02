@@ -176,6 +176,22 @@ class _AwayModeHandler(BaseHTTPRequestHandler):
             self._apply_state(self._extract_state(query), reason="api")
             return
 
+        if parsed.path == "/power_profile":
+            if not self._check_token(require_always=False):
+                return
+            profile = query.get("profile", [""])[0].strip().lower()
+            if not profile:
+                body = self._read_json_body()
+                if isinstance(body.get("profile"), str):
+                    profile = body["profile"].strip().lower()
+            try:
+                status_payload = self.server.state_manager.set_power_profile(profile, reason="api")
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_profile", "message": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, status_payload)
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
 
@@ -222,10 +238,20 @@ class WebhookServer:
         logger.info("HTTP server stopped")
 
 
-def _dispatch_action(state_manager: StateManager, action: str, reason: str) -> dict[str, Any]:
+def _dispatch_action(
+    state_manager: StateManager,
+    action: str,
+    reason: str,
+    profile: str = "",
+) -> dict[str, Any]:
     action = (action or "").strip().lower()
     if action == "status":
         return state_manager.status()
+    if action == "set_power_profile":
+        try:
+            return state_manager.set_power_profile(profile, reason=reason)
+        except ValueError as exc:
+            return {"error": "invalid_profile", "message": str(exc)}
     if action in ("on", "remote"):
         res = state_manager.set_mode(Mode.REMOTE, reason=reason)
     elif action in ("off", "normal"):
@@ -233,7 +259,7 @@ def _dispatch_action(state_manager: StateManager, action: str, reason: str) -> d
     elif action == "toggle":
         res = state_manager.toggle(reason=reason)
     else:
-        return {"error": "invalid_action", "message": "Expected action: status|on|off|toggle"}
+        return {"error": "invalid_action", "message": "Expected action: status|on|off|toggle|set_power_profile"}
 
     return {
         "mode": res.current.value,
@@ -256,7 +282,8 @@ class _UnixControlHandler(socketserver.StreamRequestHandler):
             req = json.loads(raw.decode("utf-8"))
             action = req.get("action", "") if isinstance(req, dict) else ""
             reason = req.get("reason", "cli_ssh") if isinstance(req, dict) else "cli_ssh"
-            resp = _dispatch_action(self.server.state_manager, action, reason=reason)
+            profile = str(req.get("profile", "")) if isinstance(req, dict) else ""
+            resp = _dispatch_action(self.server.state_manager, action, reason=reason, profile=profile)
         except Exception as exc:
             resp = {"error": "bad_request", "message": str(exc)}
         self.wfile.write((json.dumps(resp) + "\n").encode("utf-8"))

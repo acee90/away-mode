@@ -15,6 +15,7 @@ from away_mode.autostart import (
     start_service,
 )
 from away_mode.config import Config, default_socket_path, load_config, save_config
+from away_mode.power import is_rapl_readable
 from away_mode.server import send_unix_command
 from away_mode.state import Mode
 from away_mode.tray import presentation_for_mode
@@ -65,7 +66,21 @@ def launch_gui(config_path: Path) -> int:
                     toggle_btn.set_sensitive(False)
                     return
                 display = presentation_for_mode(Mode(st["mode"]))
-                status_label.set_markup(f"데몬: <b>실행 중</b>  |  <b>{display.panel_label}</b>")
+                power_info = st.get("power") if isinstance(st.get("power"), dict) else None
+                power_line = ""
+                if power_info:
+                    parts: list[str] = []
+                    if "total_power_w" in power_info:
+                        parts.append(f"본체 {power_info['total_power_w']}W")
+                    elif "gpu_power_w" in power_info:
+                        parts.append(f"GPU {power_info['gpu_power_w']}W")
+                    if "cpu_temp_c" in power_info:
+                        parts.append(f"CPU {power_info['cpu_temp_c']}°C")
+                    if "profile" in power_info:
+                        parts.append(str(power_info["profile"]))
+                    if parts:
+                        power_line = "\n<small>" + " · ".join(parts) + "</small>"
+                status_label.set_markup(f"데몬: <b>실행 중</b>  |  <b>{display.panel_label}</b>{power_line}")
                 toggle_btn.set_sensitive(True)
                 toggle_btn.set_label(display.toggle_text)
                 return
@@ -101,6 +116,21 @@ def launch_gui(config_path: Path) -> int:
     autostart_switch = Gtk.Switch(active=is_autostart_enabled(), halign=Gtk.Align.END)
     tray_switch = Gtk.Switch(active=cfg.tray.enabled, halign=Gtk.Align.END)
     sleep_switch = Gtk.Switch(active=cfg.power.inhibit_sleep, halign=Gtk.Align.END)
+    profile_combo = Gtk.ComboBoxText()
+    profile_options = [
+        ("adaptive", "자동 (유휴 시 절전 · 부하 시 부스트)"),
+        ("power-saver", "절전 고정 (power-saver)"),
+        ("balanced", "균형 고정 (balanced)"),
+        ("performance", "고성능 고정 (performance)"),
+        ("none", "변경 안 함 (none)"),
+    ]
+    for key, label in profile_options:
+        profile_combo.append(key, label)
+    profile_combo.set_active_id(cfg.power.remote_power_profile or "adaptive")
+    if profile_combo.get_active_id() is None:
+        profile_combo.set_active_id("adaptive")
+    rapl_status = "CPU RAPL: 읽기 가능" if is_rapl_readable() else "CPU RAPL: 권한 필요 (GPU만 실측)"
+    rapl_label = Gtk.Label(label=rapl_status, xalign=0)
 
     sys_grid.attach(Gtk.Label(label="컴퓨터 시작 시 자동 실행", xalign=0), 0, 0, 1, 1)
     sys_grid.attach(autostart_switch, 1, 0, 1, 1)
@@ -108,6 +138,10 @@ def launch_gui(config_path: Path) -> int:
     sys_grid.attach(tray_switch, 1, 1, 1, 1)
     sys_grid.attach(Gtk.Label(label="모니터를 끄면 PC 절전 방지", xalign=0), 0, 2, 1, 1)
     sys_grid.attach(sleep_switch, 1, 2, 1, 1)
+    sys_grid.attach(Gtk.Label(label="원격 모드 전력 프로필", xalign=0), 0, 3, 1, 1)
+    sys_grid.attach(profile_combo, 1, 3, 1, 1)
+    sys_grid.attach(Gtk.Label(label="전력 실측 센서 상태", xalign=0), 0, 4, 1, 1)
+    sys_grid.attach(rapl_label, 1, 4, 1, 1)
     sys_grid.set_column_homogeneous(False)
     root.pack_start(sys_frame, False, False, 0)
 
@@ -241,6 +275,7 @@ def launch_gui(config_path: Path) -> int:
         new_cfg.display.virtual_mode = virt_mode_entry.get_text().strip() or "1920x1080@60.000"
         new_cfg.display.physical_connector = phys_conn_entry.get_text().strip()
         new_cfg.power.inhibit_sleep = sleep_switch.get_active()
+        new_cfg.power.remote_power_profile = profile_combo.get_active_id() or "adaptive"
         new_cfg.failsafe.enabled = fs_enabled_switch.get_active()
         new_cfg.failsafe.right_click_count = int(fs_clicks_spin.get_value())
         new_cfg.failsafe.esc_press_count = int(fs_esc_spin.get_value())

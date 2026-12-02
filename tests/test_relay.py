@@ -59,6 +59,17 @@ class TestRelayClient(unittest.TestCase):
         self.assertEqual(agent.connected_clients, 2)
         self.assertEqual(seen[-1], (False, 2))
 
+    def test_relay_agent_set_power_profile_dispatch(self) -> None:
+        from away_mode.config import PowerConfig
+        from away_mode.power import PowerManager
+
+        pm = PowerManager(PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"))
+        sm = StateManager(MockDisplayBackend(), pm, initial_mode=Mode.NORMAL)
+        agent = RelayAgent("https://example.workers.dev", sm)
+        with patch.object(PowerManager, "_power_profile_get", return_value="balanced"):
+            agent._handle_message(json.dumps({"type": "command", "action": "set_power_profile", "profile": "power-saver"}))
+            self.assertEqual(sm.status()["power"]["profile_mode"], "power-saver")
+
     @patch("away_mode.relay.socket.gethostname", return_value="workstation-ubuntu")
     @patch("away_mode.relay.urllib.request.urlopen")
     def test_request_pairing_code(self, mock_urlopen, _mock_host) -> None:

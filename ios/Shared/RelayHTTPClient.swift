@@ -26,6 +26,32 @@ enum RelayAddress {
         let pairToken: String?
     }
 
+    struct RoomInvite: Equatable {
+        let relay: URL
+        let roomId: String
+        let roomToken: String
+    }
+
+    static func parseRoomLink(_ text: String) throws -> RoomInvite {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.query == nil,
+              let fragment = parts.fragment?.trimmingCharacters(in: .whitespacesAndNewlines), !fragment.isEmpty
+        else { throw RelayError.invalidURL }
+        let prefix = "/room/"
+        guard parts.path.hasPrefix(prefix) else { throw RelayError.invalidURL }
+        let roomId = String(parts.path.dropFirst(prefix.count))
+        guard !roomId.isEmpty, !roomId.contains("/") else { throw RelayError.invalidURL }
+        parts.scheme = "https"
+        parts.host = host.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        parts.path = ""
+        parts.fragment = nil
+        guard let url = parts.url else { throw RelayError.invalidURL }
+        return RoomInvite(relay: url, roomId: roomId, roomToken: fragment)
+    }
+
     static func parse(_ text: String) throws -> URL {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
@@ -122,6 +148,30 @@ struct RelayHTTPClient {
         var req = request(for: device, endpoint: "revoke")
         req.httpMethod = "POST"
         _ = try? await session.data(for: req)
+    }
+
+    struct RoomDevice: Decodable, Equatable {
+        let deviceId: String
+        let name: String
+        let clientToken: String
+    }
+
+    private struct RoomSnapshot: Decodable {
+        let devices: [RoomDevice]
+    }
+
+    func fetchRoom(_ invite: RelayAddress.RoomInvite) async throws -> [RoomDevice] {
+        let url = invite.relay.appending(path: "api/rooms").appending(component: invite.roomId)
+        var req = URLRequest(url: url)
+        req.setValue("Bearer " + invite.roomToken, forHTTPHeaderField: "Authorization")
+        let data = try await perform(req)
+        return try JSONDecoder().decode(RoomSnapshot.self, from: data).devices
+    }
+
+    func setPowerProfile(_ profile: PowerProfileMode, device: PairingCredentials) async throws {
+        var req = request(for: device, endpoint: "command")
+        try post(["action": "set_power_profile", "profile": profile.rawValue], to: &req)
+        _ = try await perform(req)
     }
 
     private func request(for device: PairingCredentials, endpoint: String) -> URLRequest {

@@ -8,7 +8,10 @@ from away_mode.display import MockDisplayBackend
 from away_mode.power import (
     AdaptiveProfileController,
     PowerManager,
+    PowerStatsTracker,
     compute_cpu_percent,
+    compute_rapl_watts,
+    read_cpu_rapl_uj,
     read_hwmon_telemetry,
     read_mem_used_percent,
 )
@@ -98,6 +101,39 @@ class TestAdaptivePowerAndTelemetry(unittest.TestCase):
         self.assertIn("power", st)
         self.assertEqual(st["power"]["profile"], "power-saver")
         self.assertEqual(st["power"]["profile_mode"], "adaptive")
+
+    def test_rapl_watts_and_wraparound(self) -> None:
+        self.assertEqual(compute_rapl_watts(1_000_000, 11_000_000, 1.0), 10.0)
+        # Counter wrap-around
+        self.assertEqual(compute_rapl_watts(95_000_000, 5_000_000, 2.0, max_range_uj=100_000_000), 5.0)
+        self.assertIsNone(compute_rapl_watts(100, 200, 0.0))
+
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "intel-rapl:0"
+            pkg.mkdir()
+            (pkg / "energy_uj").write_text("42000000\n", encoding="utf-8")
+            (pkg / "max_energy_range_uj").write_text("100000000\n", encoding="utf-8")
+            self.assertEqual(read_cpu_rapl_uj(Path(td)), (42_000_000, 100_000_000))
+
+    def test_power_stats_tracker_normal_vs_remote_savings(self) -> None:
+        tracker = PowerStatsTracker(monitor_watts=30.0, won_per_kwh=200.0)
+        tracker.record("NORMAL", 42.0, 10.0)
+        tracker.record("REMOTE", 20.0, 3600.0)  # 1 hour saving (22W PC + 30W monitor = 52Wh)
+        snap = tracker.snapshot()
+        self.assertEqual(snap["normal_avg_w"], 42.0)
+        self.assertEqual(snap["remote_avg_w"], 20.0)
+        self.assertEqual(snap["delta_w"], 52.0)
+        self.assertEqual(snap["delta_percent"], 72)
+        self.assertEqual(snap["saved_wh"], 52.0)
+
+    @patch.object(PowerManager, "_power_profile_set", return_value=True)
+    @patch.object(PowerManager, "_power_profile_get", return_value="balanced")
+    def test_set_power_profile_mode_live_switch_and_validation(self, _mock_get, mock_set) -> None:
+        pm = PowerManager(PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"))
+        self.assertEqual(pm.set_power_profile_mode("performance", is_remote=True), "performance")
+        mock_set.assert_called_with("performance")
+        with self.assertRaises(ValueError):
+            pm.set_power_profile_mode("turbo-invalid", is_remote=True)
 
 
 if __name__ == "__main__":

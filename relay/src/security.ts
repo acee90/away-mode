@@ -53,6 +53,14 @@ export function sanitizeDeviceName(raw: unknown): string {
   return raw.trim().slice(0, 64);
 }
 
+export const VALID_POWER_PROFILES = ["adaptive", "power-saver", "balanced", "performance", "none"] as const;
+
+export function normalizePowerProfile(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const val = raw.trim().toLowerCase();
+  return (VALID_POWER_PROFILES as readonly string[]).includes(val) ? val : "";
+}
+
 export async function hashTokenTag(token: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   const bytes = new Uint8Array(digest).slice(0, 12);

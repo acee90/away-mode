@@ -94,6 +94,11 @@ class AwayModeDaemon:
         if self._unix_server is not None:
             self._unix_server.start()
         self._server.start()
+        if hasattr(self._power, "start_monitoring"):
+            self._power.start_monitoring(
+                get_mode=lambda: self._state.mode.value,
+                on_update=self._state.notify_telemetry,
+            )
         self._failsafe.start()
         self._tray.start()
         self._relay.start()
@@ -103,6 +108,8 @@ class AwayModeDaemon:
         self._relay.stop()
         self._tray.stop()
         self._failsafe.stop()
+        if hasattr(self._power, "stop_monitoring"):
+            self._power.stop_monitoring()
         self._server.stop()
         if self._unix_server is not None:
             self._unix_server.stop()

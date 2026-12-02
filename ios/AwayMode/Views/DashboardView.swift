@@ -29,20 +29,17 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 statusCard
-                if let power = store.state?.power {
-                    powerTelemetryCard(power)
-                }
                 if let notice = store.notice {
                     noticeBanner(notice)
                 }
                 NavigationLink {
-                    GeofenceSettingsView(device: device)
+                    SettingsView(device: device)
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "house.and.flag").font(.title2).foregroundStyle(Color.teal)
+                        Image(systemName: "slider.horizontal.3").font(.title2).foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("자동화 설정").font(.headline)
-                            Text(automationText).font(.subheadline).foregroundStyle(.secondary)
+                            Text("세부 설정 · 전력 상세 · 자동화").font(.headline)
+                            Text(advancedSummaryText).font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
@@ -68,53 +65,22 @@ struct DashboardView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { SettingsView(device: device) } label: { Label("설정 및 로그", systemImage: "gearshape") }
+                NavigationLink { SettingsView(device: device) } label: { Label("세부 설정", systemImage: "gearshape") }
             }
         }
         .sheet(isPresented: $repairing) { NavigationStack { PairingView() } }
     }
 
-    private func powerTelemetryCard(_ power: PowerTelemetry) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("전력 · 온도", systemImage: "bolt.fill")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text(power.profileMode == "adaptive" ? "\(power.profileLabel) · 자동" : power.profileLabel)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.15), in: Capsule())
-                    .foregroundStyle(Color.accentColor)
-            }
-            HStack(spacing: 12) {
-                if let cpu = power.cpuPercent {
-                    telemetryItem("CPU", String(format: "%.1f%%", cpu))
-                }
-                if let mem = power.memUsedPercent {
-                    telemetryItem("RAM", String(format: "%.1f%%", mem))
-                }
-                if let cpuT = power.cpuTempC {
-                    telemetryItem("CPU 온도", String(format: "%.1f°C", cpuT))
-                }
-                if let gpuT = power.gpuTempC {
-                    telemetryItem("GPU 온도", String(format: "%.1f°C", gpuT))
-                }
-                if let gpuW = power.gpuPowerW {
-                    telemetryItem("GPU 전력", String(format: "%.1fW", gpuW))
-                }
-            }
+    private var advancedSummaryText: String {
+        var parts: [String] = []
+        if let w = store.state?.power?.totalPowerW ?? store.state?.power?.gpuPowerW {
+            parts.append(String(format: "본체 %.1fW", w))
         }
-        .padding()
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
-    }
-
-    private func telemetryItem(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+        if let prof = store.state?.power?.profileLabel {
+            parts.append(prof)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        parts.append("자동화 " + automationText)
+        return parts.joined(separator: " · ")
     }
 
     private func noticeBanner(_ notice: String) -> some View {
@@ -182,7 +148,7 @@ struct DashboardView: View {
                 Text("모니터 상태 확인 중").font(.headline).padding(.vertical, 24)
             }
             Divider().overlay(.white.opacity(0.25)).padding(.top, 16)
-            SavingsTicker(state: store.state, online: online)
+            HomeStatsStrip(state: store.state, online: online)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
@@ -191,109 +157,94 @@ struct DashboardView: View {
     }
 
     private func powerSwitch(_ state: DeviceState) -> some View {
-        let isOn = (store.pending?.mode ?? state.mode) == .on
-        let binding = Binding(get: { isOn }, set: { store.send($0 ? .turnMonitorOn : .turnMonitorOff) })
+        let isRemote = (store.pending?.mode ?? state.mode) == .off
+        let binding = Binding(get: { isRemote }, set: { store.send($0 ? .turnMonitorOff : .turnMonitorOn) })
         return Button { binding.wrappedValue.toggle() } label: {
             HStack(spacing: 12) {
-                Text("모니터").font(.title3.weight(.semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("REMOTE 모드").font(.title3.weight(.semibold))
+                    Text(isRemote ? "모니터 꺼짐" : "모니터 켜짐")
+                        .font(.caption)
+                        .foregroundStyle(MonitorStyle.secondaryText)
+                }
                 Spacer(minLength: 0)
                 ZStack {
-                    Text(verbatim: isOn ? "ON" : "OFF")
+                    Text(verbatim: isRemote ? "ON" : "OFF")
                         .font(.system(.title3, design: .rounded, weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.7)
-                        .padding(isOn ? .trailing : .leading, knobSize + 4)
-                        .foregroundStyle(isOn ? MonitorStyle.ink : .white)
+                        .padding(isRemote ? .trailing : .leading, knobSize + 4)
+                        .foregroundStyle(isRemote ? MonitorStyle.ink : .white)
                     Circle().fill(.white).frame(width: knobSize, height: knobSize)
-                        .frame(maxWidth: .infinity, alignment: isOn ? .trailing : .leading)
+                        .frame(maxWidth: .infinity, alignment: isRemote ? .trailing : .leading)
                         .padding(.horizontal, 7)
                 }
                 .frame(width: switchWidth).frame(minHeight: switchHeight)
-                .background(isOn ? MonitorStyle.switchOn : MonitorStyle.switchOff, in: Capsule())
-                .overlay { Capsule().strokeBorder(.white.opacity(isOn ? 0 : 0.32)) }
+                .background(isRemote ? MonitorStyle.switchOn : MonitorStyle.switchOff, in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(isRemote ? 0 : 0.32)) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle())
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isOn)
-        .accessibilityRepresentation { Toggle("\(device.name) 모니터 전원", isOn: binding) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isRemote)
+        .accessibilityRepresentation { Toggle("\(device.name) REMOTE 모드", isOn: binding) }
         .disabled(!store.canControl)
     }
 
 }
 
-private struct SavingsTicker: View {
+private struct HomeStatsStrip: View {
     let state: DeviceState?
     let online: Bool
-    @State private var index = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.scenePhase) private var scenePhase
-    private var rotates: Bool { (state?.usage != nil || (online && state?.mode == .off)) && !reduceMotion && !voiceOver && scenePhase == .active }
 
     var body: some View {
         TimelineView(.everyMinute) { tick in
             let session = state?.offSession(at: tick.date)
             let today = state?.usage?.summary(.day, at: tick.date, live: online).savings
             let active = session ?? today
-            let label = session != nil ? "꺼진 지" : "오늘 누적"
             let running = session != nil || (online && state?.usage?.activeSince != nil)
-            let values = active.map { [$0.energyText, "약 " + $0.costText] }
-            NavigationLink { UsageView() } label: {
-                ViewThatFits(in: .horizontal) {
-                    tickerRow(label: label, active: active, asOf: tick.date, running: running, values: values)
-                    HStack(spacing: 8) {
-                        Image(systemName: "chart.bar.fill").foregroundStyle(MonitorStyle.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(label).foregroundStyle(MonitorStyle.secondaryText)
-                                if let active {
-                                    SavingsClock(savings: active, asOf: tick.date, running: running)
-                                        .fontWeight(.semibold).monospacedDigit()
-                                }
-                            }
-                            Text(values?[index] ?? "기록 대기 중").fontWeight(.semibold).monospacedDigit()
-                        }
-                        Spacer(minLength: 1)
-                        Image(systemName: "chevron.right").foregroundStyle(MonitorStyle.secondaryText)
-                    }
+            let monitorText: String = {
+                guard let state, state.hasReport else { return "--" }
+                return state.mode == .off ? "꺼짐" : "켜짐"
+            }()
+            let savingsText: String = {
+                if let saved = state?.power?.stats?.savedWh, saved > 0 {
+                    return "\(Int(saved.rounded())) Wh"
                 }
-                .font(.caption)
-                .padding(.vertical, 6)
-                .frame(minHeight: 46).contentShape(Rectangle())
+                return active?.energyText ?? "0 Wh"
+            }()
+
+            NavigationLink { UsageView() } label: {
+                HStack(spacing: 8) {
+                    VStack(spacing: 2) {
+                        Text("유지시간").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
+                        if let active {
+                            SavingsClock(savings: active, asOf: tick.date, running: running)
+                                .font(.caption.weight(.semibold)).monospacedDigit()
+                        } else {
+                            Text("0분").font(.caption.weight(.semibold))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 2) {
+                        Text("절약 예상").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
+                        Text(savingsText).font(.caption.weight(.semibold)).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 2) {
+                        Text("모니터").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
+                        Text(monitorText).font(.caption.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.vertical, 8)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("절약 기록 보기")
-            .accessibilityValue(active.map { [label, $0.durationText, $0.energyText, $0.costText].joined(separator: ", ") } ?? "기록 대기 중")
         }
-        .task(id: rotates) {
-            index = 0
-            guard rotates else { return }
-            do {
-                while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(4))
-                    withAnimation(.easeInOut(duration: 0.3)) { index = (index + 1) % 2 }
-                }
-            } catch { return }
-        }
-    }
-
-    private func tickerRow(label: String, active: MonitorOffSession?, asOf: Date, running: Bool, values: [String]?) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "chart.bar.fill").foregroundStyle(MonitorStyle.accent)
-            Text(label).foregroundStyle(MonitorStyle.secondaryText)
-            if let active {
-                SavingsClock(savings: active, asOf: asOf, running: running)
-                    .fontWeight(.semibold).monospacedDigit()
-                Text("·")
-            }
-            ZStack(alignment: .leading) {
-                Text(values?[index] ?? "기록 대기 중").fontWeight(.semibold).monospacedDigit()
-                    .id(index).transition(.push(from: .bottom))
-            }.clipped()
-            Spacer(minLength: 1)
-            Image(systemName: "chevron.right").foregroundStyle(MonitorStyle.secondaryText)
-        }
-        .lineLimit(1)
     }
 }
 

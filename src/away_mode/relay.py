@@ -14,6 +14,7 @@ import ssl
 import struct
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -240,6 +241,8 @@ class RelayAgent:
             return
         self._stop_event.clear()
         self._state_manager.subscribe(self._on_state_changed)
+        if hasattr(self._state_manager, "subscribe_telemetry"):
+            self._state_manager.subscribe_telemetry(self._send_state)
         self._thread = threading.Thread(target=self._run, name="away-mode-relay", daemon=True)
         self._thread.start()
         logger.info("Outbound relay agent started (%s)", self._relay_url)
@@ -302,6 +305,10 @@ class RelayAgent:
                 self._state_manager.toggle(reason="relay")
             elif action == "status":
                 self._send_state()
+            elif action == "set_power_profile":
+                profile = str(msg.get("profile", "")).strip().lower()
+                if profile and hasattr(self._state_manager, "set_power_profile"):
+                    self._state_manager.set_power_profile(profile, reason="relay")
         except Exception as exc:
             logger.error("Failed to execute relay command '%s': %s", action, exc)
             self._send_state()
@@ -322,6 +329,7 @@ class RelayAgent:
                 backoff = 2.0
                 logger.info("Connected to relay as device %s", ident.device_id)
                 self._send_state()
+                last_telemetry_push = time.monotonic()
 
                 while not self._stop_event.is_set():
                     try:
@@ -331,10 +339,16 @@ class RelayAgent:
                         with self._sock_lock:
                             if self._sock is not None:
                                 self._sock.sendall(_build_ws_frame(0x9, b"ping"))
+                        if self.connected_clients > 0 and (time.monotonic() - last_telemetry_push) >= 10.0:
+                            self._send_state()
+                            last_telemetry_push = time.monotonic()
                         continue
 
                     if opcode == 0x1:  # Text
                         self._handle_message(payload.decode("utf-8", errors="replace"))
+                        if self.connected_clients > 0 and (time.monotonic() - last_telemetry_push) >= 10.0:
+                            self._send_state()
+                            last_telemetry_push = time.monotonic()
                     elif opcode == 0x9:  # Ping -> Pong
                         with self._sock_lock:
                             if self._sock is not None:

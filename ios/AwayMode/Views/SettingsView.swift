@@ -7,12 +7,100 @@ struct SettingsView: View {
     @State private var renaming = false
     @State private var renameID: UUID?
     @State private var unpairing = false
+    @State private var importingRoom = false
+    @State private var roomLink = ""
+    @State private var roomImportNotice: String?
     @State private var name = ""
     @State private var error: String?
 
+    private let telemetryColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
+    private var selectedProfileBinding: Binding<PowerProfileMode> {
+        let current = PowerProfileMode(rawValue: store.state?.power?.profileMode ?? "adaptive") ?? .adaptive
+        return Binding(
+            get: { current },
+            set: { store.setPowerProfile($0) }
+        )
+    }
+
+    private var automationSummary: String {
+        guard device.home.enabled else { return "꺼짐" }
+        if store.geofences.isMonitoring(device.id) { return "켜짐 · 반경 \(Int(device.home.radius))m" }
+        return store.geofences.canMonitor ? "영역 확인 중" : "위치 권한 확인 필요"
+    }
+
     var body: some View {
         List {
-            Section("등록된 PC") {
+            if let power = store.state?.power {
+                Section("전력 · 온도 & 원격 프로필") {
+                    Picker("원격 전력 모드", selection: selectedProfileBinding) {
+                        ForEach(PowerProfileMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(store.state?.deviceOnline != true)
+
+                    LazyVGrid(columns: telemetryColumns, spacing: 10) {
+                        if let totalW = power.totalPowerW {
+                            telemetryCell("본체 실측", String(format: "%.1f W", totalW))
+                        }
+                        if let cpuW = power.cpuPowerW {
+                            telemetryCell("CPU (RAPL)", String(format: "%.1f W", cpuW))
+                        } else {
+                            telemetryCell("CPU (RAPL)", power.cpuRaplAvailable == true ? "측정 중" : "권한 필요")
+                        }
+                        if let gpuW = power.gpuPowerW {
+                            telemetryCell("GPU (PPT)", String(format: "%.1f W", gpuW))
+                        }
+                        if let cpu = power.cpuPercent, let mem = power.memUsedPercent {
+                            telemetryCell("CPU / RAM", "\(Int(cpu.rounded()))% / \(Int(mem.rounded()))%")
+                        } else if let cpu = power.cpuPercent {
+                            telemetryCell("CPU", String(format: "%.1f%%", cpu))
+                        }
+                        if let cpuT = power.cpuTempC {
+                            telemetryCell("CPU 온도", String(format: "%.1f°C", cpuT))
+                        }
+                        if let gpuT = power.gpuTempC {
+                            telemetryCell("GPU 온도", String(format: "%.1f°C", gpuT))
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    if let stats = power.stats, let onW = stats.normalAvgW, let offW = stats.remoteAvgW {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("ON vs OFF 절감 비교").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                if let delta = stats.deltaW, let pct = stats.deltaPercent {
+                                    Text(String(format: "-%.1fW (-%d%%)", delta, pct))
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.green)
+                                }
+                            }
+                            Text(String(format: "모니터 ON 평균 %.1fW (+모니터 ~%.0fW) → REMOTE %.1fW",
+                                        onW, stats.monitorEstW ?? 30, offW))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            Section("자동화 (iOS 전용)") {
+                NavigationLink {
+                    GeofenceSettingsView(device: device)
+                } label: {
+                    LabeledContent("위치 기반 자동 OFF/ON", value: automationSummary)
+                }
+            }
+
+            Section("등록된 PC · Web Room 동기화") {
                 ForEach(store.roster.devices) { pc in
                     HStack {
                         Button { store.select(pc.id) } label: {
@@ -39,8 +127,18 @@ struct SettingsView: View {
                     .buttonStyle(.borderless)
                 }
                 Button { pairing = true } label: { Label("PC 추가", systemImage: "plus") }
+                Button {
+                    roomLink = ""
+                    error = nil
+                    roomImportNotice = nil
+                    importingRoom = true
+                } label: {
+                    Label("Web Room 공유 링크 가져오기", systemImage: "link.badge.plus")
+                }
+                if let roomImportNotice { Text(roomImportNotice).font(.caption).foregroundStyle(.green) }
                 if let error { Text(error).foregroundStyle(.red) }
             }
+
             Section("선택한 PC") {
                 LabeledContent("PC 이름", value: store.selected?.name ?? device.name)
                 if let state = store.state, state.hasReport {
@@ -53,6 +151,7 @@ struct SettingsView: View {
                 LabeledContent("릴레이", value: device.relay.absoluteString).textSelection(.enabled)
                 Button("기기 연결 해제", role: .destructive) { unpairing = true }
             }
+
             Section("최근 실행 기록") {
                 if store.records.isEmpty {
                     Text("아직 이 PC의 전환 기록이 없습니다.").foregroundStyle(.secondary)
@@ -71,9 +170,28 @@ struct SettingsView: View {
                 }
             }
         }
-        .navigationTitle("설정 및 로그")
+        .navigationTitle("세부 설정")
         .onAppear { store.refreshLog() }
         .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
+        .alert("Web Room 가져오기", isPresented: $importingRoom) {
+            TextField("https://.../room/...#...", text: $roomLink)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("취소", role: .cancel) {}
+            Button("가져오기") {
+                Task {
+                    do {
+                        let count = try await store.importRoom(link: roomLink)
+                        roomImportNotice = "Room에서 PC \(count)대를 가져왔습니다."
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+            }.disabled(roomLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Web UI의 ‘방 공유 링크 복사’로 얻은 URL을 붙여넣으면 등록된 PC 목록을 바로 동기화합니다.")
+        }
         .alert("PC 이름 변경", isPresented: $renaming, presenting: renameID) { id in
             TextField("PC 이름", text: $name)
             Button("취소", role: .cancel) {}
@@ -86,5 +204,15 @@ struct SettingsView: View {
                 do { try store.unpair(device.id) } catch { self.error = error.localizedDescription }
             }
         } message: { Text("이 iPhone에서 해당 PC의 페어링 정보와 실행 기록을 지우고 위치 자동화를 해제합니다.") }
+    }
+
+    private func telemetryCell(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
     }
 }
