@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var roomImportNotice: String?
     @State private var name = ""
     @State private var error: String?
+    @State private var historyPeriod = 0 // 0=오늘, 1=7일, 2=30일
 
     private let telemetryColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -71,19 +72,46 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 4)
 
-                    if let stats = power.stats, let onW = stats.normalAvgW, let offW = stats.remoteAvgW {
-                        VStack(alignment: .leading, spacing: 4) {
+                    if let stats = power.stats {
+                        let summary: PowerPeriodSummary? = {
+                            switch historyPeriod {
+                            case 1: return stats.history?.week
+                            case 2: return stats.history?.month
+                            default: return stats.history?.today
+                            }
+                        }()
+                        let onW = summary?.normalAvgW ?? stats.normalAvgW
+                        let offW = summary?.remoteAvgW ?? stats.remoteAvgW
+                        let deltaW = summary?.deltaW ?? stats.deltaW
+                        let deltaPct = summary?.deltaPercent ?? stats.deltaPercent
+                        let savedWh = summary?.savedWh ?? stats.savedWh ?? 0
+                        let savedWon = summary?.savedWon ?? stats.savedWon ?? 0
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            if stats.history != nil {
+                                Picker("집계 기간", selection: $historyPeriod) {
+                                    Text("오늘").tag(0)
+                                    Text("7일").tag(1)
+                                    Text("30일").tag(2)
+                                }
+                                .pickerStyle(.segmented)
+                            }
                             HStack {
                                 Text("ON vs OFF 절감 비교").font(.subheadline.weight(.semibold))
                                 Spacer()
-                                if let delta = stats.deltaW, let pct = stats.deltaPercent {
+                                if let delta = deltaW, let pct = deltaPct {
                                     Text(String(format: "-%.1fW (-%d%%)", delta, pct))
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(.green)
                                 }
                             }
-                            Text(String(format: "모니터 ON 평균 %.1fW (+모니터 ~%.0fW) → REMOTE %.1fW",
-                                        onW, stats.monitorEstW ?? 30, offW))
+                            if let onW, let offW {
+                                Text(String(format: "모니터 ON 평균 %.1fW (+모니터 ~%.0fW) → REMOTE %.1fW",
+                                            onW, stats.monitorEstW ?? 30, offW))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(String(format: "누적 절약: %.0f Wh (약 %.0f원)", savedWh, savedWon))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -7,6 +9,7 @@ from away_mode.config import PowerConfig
 from away_mode.display import MockDisplayBackend
 from away_mode.power import (
     AdaptiveProfileController,
+    PowerHistoryStore,
     PowerManager,
     PowerStatsTracker,
     compute_cpu_percent,
@@ -86,7 +89,7 @@ class TestAdaptivePowerAndTelemetry(unittest.TestCase):
             manage_gnome_power=False,
             remote_power_profile="power-saver",
         )
-        pm = PowerManager(cfg)
+        pm = PowerManager(cfg, history_db_path=None)
         pm.enter_remote()
         mock_set.assert_called_with("power-saver")
 
@@ -95,7 +98,10 @@ class TestAdaptivePowerAndTelemetry(unittest.TestCase):
 
     @patch.object(PowerManager, "_power_profile_get", return_value="power-saver")
     def test_state_status_includes_power_telemetry(self, _mock_get) -> None:
-        pm = PowerManager(PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"))
+        pm = PowerManager(
+            PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"),
+            history_db_path=None,
+        )
         sm = StateManager(MockDisplayBackend(), pm, initial_mode=Mode.NORMAL)
         st = sm.status()
         self.assertIn("power", st)
@@ -129,11 +135,61 @@ class TestAdaptivePowerAndTelemetry(unittest.TestCase):
     @patch.object(PowerManager, "_power_profile_set", return_value=True)
     @patch.object(PowerManager, "_power_profile_get", return_value="balanced")
     def test_set_power_profile_mode_live_switch_and_validation(self, _mock_get, mock_set) -> None:
-        pm = PowerManager(PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"))
+        pm = PowerManager(
+            PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"),
+            history_db_path=None,
+        )
         self.assertEqual(pm.set_power_profile_mode("performance", is_remote=True), "performance")
         mock_set.assert_called_with("performance")
         with self.assertRaises(ValueError):
             pm.set_power_profile_mode("turbo-invalid", is_remote=True)
+
+    def test_sqlite_history_persistence_aggregation_and_pruning(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "power_history.db"
+            now = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+            store1 = PowerHistoryStore(db_path=db_path, monitor_watts=30.0, won_per_kwh=200.0, flush_interval_sec=3600.0)
+            # Record old data that should be pruned (> 90d daily, > 7d hourly)
+            store1.record("REMOTE", 20.0, 3600.0, now_dt=now - timedelta(days=95))
+            store1.record("REMOTE", 20.0, 3600.0, now_dt=now - timedelta(days=10))
+            # Record within 7d and today
+            store1.record("NORMAL", 42.0, 60.0, now_dt=now - timedelta(days=3))
+            store1.record("REMOTE", 22.0, 3600.0, now_dt=now - timedelta(days=3))
+            store1.record("NORMAL", 40.0, 60.0, now_dt=now)
+            store1.record("REMOTE", 20.0, 1800.0, now_dt=now)
+
+            # Unflushed pending data is already visible in snapshot
+            snap_pending = store1.snapshot(now_dt=now)
+            self.assertGreater(snap_pending["saved_wh"], 0.0)
+            store1.close()
+
+            # Reopen after simulated reboot
+            store2 = PowerHistoryStore(db_path=db_path, monitor_watts=30.0, won_per_kwh=200.0)
+            snap = store2.snapshot(now_dt=now)
+            hist = snap["history"]
+            self.assertEqual(snap["normal_avg_w"], 40.0)
+            self.assertEqual(snap["remote_avg_w"], 20.0)
+            self.assertEqual(snap["delta_w"], 50.0)
+            self.assertEqual(snap["delta_percent"], 71)
+            self.assertEqual(hist["today"]["saved_wh"], 25.0)
+            self.assertEqual(len(hist["week"]["days"]), 7)
+            self.assertEqual(len(hist["month"]["days"]), 30)
+            self.assertGreater(hist["week"]["saved_wh"], hist["today"]["saved_wh"])
+            self.assertGreater(hist["month"]["saved_wh"], hist["week"]["saved_wh"])
+            store2.close()
+
+            # Verify old rows were pruned from SQLite
+            conn = sqlite3.connect(str(db_path))
+            try:
+                days = [r[0] for r in conn.execute("SELECT day FROM daily_power_stats").fetchall()]
+                hours = [r[0] for r in conn.execute("SELECT hour FROM hourly_power_stats").fetchall()]
+                self.assertNotIn((now - timedelta(days=95)).strftime("%Y-%m-%d"), days)
+                self.assertIn((now - timedelta(days=10)).strftime("%Y-%m-%d"), days)
+                self.assertNotIn((now - timedelta(days=10)).strftime("%Y-%m-%dT%H"), hours)
+                self.assertIn(now.strftime("%Y-%m-%dT%H"), hours)
+            finally:
+                conn.close()
 
 
 if __name__ == "__main__":

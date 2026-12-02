@@ -63,7 +63,10 @@ class TestRelayClient(unittest.TestCase):
         from away_mode.config import PowerConfig
         from away_mode.power import PowerManager
 
-        pm = PowerManager(PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"))
+        pm = PowerManager(
+            PowerConfig(inhibit_sleep=False, manage_gnome_power=False, remote_power_profile="adaptive"),
+            history_db_path=None,
+        )
         sm = StateManager(MockDisplayBackend(), pm, initial_mode=Mode.NORMAL)
         agent = RelayAgent("https://example.workers.dev", sm)
         with patch.object(PowerManager, "_power_profile_get", return_value="balanced"):

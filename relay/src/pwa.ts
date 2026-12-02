@@ -403,11 +403,16 @@ export const PWA_HTML = `<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- ON vs OFF Savings Comparison + 7-day Chart -->
+      <!-- ON vs OFF Savings Comparison + Day/Week/Month History -->
       <div id="advUsageCard" class="card hidden">
         <div class="topbar" style="margin-bottom:10px;">
           <span style="font-size:14px;font-weight:700;">REMOTE ON 절감 비교</span>
           <span id="advDeltaPill" class="pill" style="color:var(--ok);background:rgba(34,197,94,.16);">모니터 약 -30W</span>
+        </div>
+        <div id="periodSeg" class="seg" style="grid-template-columns:repeat(3,1fr);">
+          <button data-period="today" class="active">오늘</button>
+          <button data-period="week">7일</button>
+          <button data-period="month">30일</button>
         </div>
         <div id="advCompareBox" class="hidden" style="margin-bottom:12px;font-size:12px;">
           <div style="margin-bottom:8px;">
@@ -491,6 +496,7 @@ export const PWA_HTML = `<!DOCTYPE html>
 
     const advProfilePill = document.getElementById("advProfilePill");
     const profileSegBtns = document.querySelectorAll("#profileSeg button");
+    const periodSegBtns = document.querySelectorAll("#periodSeg button");
     const advPowerMetrics = document.getElementById("advPowerMetrics");
     const advRaplNote = document.getElementById("advRaplNote");
     const advUsageCard = document.getElementById("advUsageCard");
@@ -515,6 +521,7 @@ export const PWA_HTML = `<!DOCTYPE html>
     let tickTimer = null;
     let currentState = null;
     let screen = "home"; // "home" | "adv" | "pair"
+    let usagePeriod = "today"; // "today" | "week" | "month"
 
     const REASON_LABELS = {
       boot_init: "PC 서비스 시작",
@@ -734,7 +741,10 @@ export const PWA_HTML = `<!DOCTYPE html>
       }
 
       const stats = state.power && state.power.stats;
-      if (stats && typeof stats.saved_wh === "number" && stats.saved_wh > 0) {
+      const todayHist = stats && stats.history && stats.history.today;
+      if (todayHist && typeof todayHist.saved_wh === "number" && todayHist.saved_wh > 0) {
+        homeSavings.textContent = Math.round(todayHist.saved_wh) + " Wh";
+      } else if (stats && typeof stats.saved_wh === "number" && stats.saved_wh > 0) {
         homeSavings.textContent = Math.round(stats.saved_wh) + " Wh";
       } else {
         const wh = (todaySec / 3600) * 30;
@@ -786,32 +796,64 @@ export const PWA_HTML = `<!DOCTYPE html>
       }
       advUsageCard.classList.remove("hidden");
 
-      if (stats && typeof stats.normal_avg_w === "number" && typeof stats.remote_avg_w === "number") {
+      periodSegBtns.forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.period === usagePeriod);
+      });
+
+      const history = stats && stats.history;
+      const periodSum = (history && history[usagePeriod]) || stats || {};
+      const monW = (stats && stats.monitor_est_w) || 30;
+
+      if (typeof periodSum.normal_avg_w === "number" && typeof periodSum.remote_avg_w === "number") {
         advCompareBox.classList.remove("hidden");
-        const monW = stats.monitor_est_w || 30;
-        const onTotal = stats.normal_avg_w + monW;
-        advOnAvgText.textContent = "본체 " + stats.normal_avg_w.toFixed(1) + "W + 모니터 ~" + monW + "W";
-        advOffAvgText.textContent = "본체 " + stats.remote_avg_w.toFixed(1) + "W + 모니터 0W";
-        const pcPct = Math.round((stats.normal_avg_w / onTotal) * 100);
+        const onTotal = periodSum.normal_avg_w + monW;
+        advOnAvgText.textContent = "본체 " + periodSum.normal_avg_w.toFixed(1) + "W + 모니터 ~" + monW + "W";
+        advOffAvgText.textContent = "본체 " + periodSum.remote_avg_w.toFixed(1) + "W + 모니터 0W";
+        const pcPct = Math.round((periodSum.normal_avg_w / onTotal) * 100);
         advOnPcBar.style.width = pcPct + "%";
         advOnMonBar.style.width = (100 - pcPct) + "%";
-        advOffBar.style.width = Math.min(100, Math.round((stats.remote_avg_w / onTotal) * 100)) + "%";
-        advDeltaPill.textContent = "총 -" + stats.delta_w.toFixed(1) + "W (-" + stats.delta_percent + "%)";
+        advOffBar.style.width = Math.min(100, Math.round((periodSum.remote_avg_w / onTotal) * 100)) + "%";
+        advDeltaPill.textContent = "총 -" + periodSum.delta_w.toFixed(1) + "W (-" + periodSum.delta_percent + "%)";
       } else {
         advCompareBox.classList.add("hidden");
-        advDeltaPill.textContent = "모니터 약 -30W";
+        advDeltaPill.textContent = "모니터 약 -" + monW + "W";
       }
 
+      const periodLabel = usagePeriod === "today" ? "오늘 OFF" : (usagePeriod === "week" ? "7일 OFF" : "30일 OFF");
       const todaySec = computeTodaySeconds(usage, online);
-      const wh = stats && stats.saved_wh > 0 ? stats.saved_wh : (todaySec / 3600) * 30;
-      const won = stats && stats.saved_won > 0 ? Math.round(stats.saved_won) : Math.round((wh / 1000) * 200);
+      const offSec = typeof periodSum.remote_sec === "number" && periodSum.remote_sec > 0 ? periodSum.remote_sec : (usagePeriod === "today" ? todaySec : 0);
+      const wh = typeof periodSum.saved_wh === "number" && periodSum.saved_wh > 0 ? periodSum.saved_wh : (offSec / 3600) * 30;
+      const won = typeof periodSum.saved_won === "number" && periodSum.saved_won > 0 ? Math.round(periodSum.saved_won) : Math.round((wh / 1000) * 200);
       advUsageMetrics.replaceChildren(
-        makeMetric("오늘 OFF", formatDuration(todaySec)),
-        makeMetric("절약 전력", wh < 1 && todaySec > 0 ? "< 1 Wh" : Math.round(wh) + " Wh"),
-        makeMetric("예상 절감", won < 1 && todaySec > 0 ? "< 1원" : won + "원"),
+        makeMetric(periodLabel, formatDuration(offSec)),
+        makeMetric("절약 전력", wh < 1 && offSec > 0 ? "< 1 Wh" : Math.round(wh) + " Wh"),
+        makeMetric("예상 절감", won < 1 && offSec > 0 ? "< 1원" : won + "원"),
       );
 
-      if (usage && Array.isArray(usage.periods)) {
+      const histDays = periodSum && Array.isArray(periodSum.days) ? periodSum.days : null;
+      if (histDays && histDays.length > 0) {
+        const displayDays = histDays.length > 14 ? histDays.filter((_, idx) => idx >= histDays.length - 14) : histDays;
+        let maxWh = 1;
+        for (const item of displayDays) {
+          if (item.saved_wh > maxWh) maxWh = item.saved_wh;
+        }
+        advUsageBars.style.gridTemplateColumns = "repeat(" + displayDays.length + ", 1fr)";
+        advUsageBars.replaceChildren();
+        for (const item of displayDays) {
+          const col = document.createElement("div");
+          col.className = "bar-col";
+          const fill = document.createElement("div");
+          fill.className = "bar-fill";
+          fill.style.height = (item.saved_wh > 0 ? Math.max(8, Math.round((item.saved_wh / maxWh) * 100)) : 4) + "%";
+          fill.style.opacity = item.saved_wh > 0 ? "1" : "0.2";
+          const lbl = document.createElement("div");
+          lbl.className = "bar-lbl";
+          const parts = String(item.day || "").split("-");
+          lbl.textContent = parts.length === 3 ? (Number(parts[1]) + "/" + Number(parts[2])) : item.day;
+          col.append(fill, lbl);
+          advUsageBars.appendChild(col);
+        }
+      } else if (usage && Array.isArray(usage.periods)) {
         const dayStart = new Date();
         dayStart.setHours(0, 0, 0, 0);
         const periods = usage.periods.slice();
@@ -829,6 +871,7 @@ export const PWA_HTML = `<!DOCTYPE html>
           if (s > maxSec) maxSec = s;
           days.push({ label: (d.getMonth() + 1) + "/" + d.getDate(), sec: s });
         }
+        advUsageBars.style.gridTemplateColumns = "repeat(7, 1fr)";
         advUsageBars.replaceChildren();
         for (const item of days) {
           const col = document.createElement("div");
@@ -985,6 +1028,13 @@ export const PWA_HTML = `<!DOCTYPE html>
     profileSegBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
         sendCommand("set_power_profile", { profile: btn.dataset.prof });
+      });
+    });
+
+    periodSegBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        usagePeriod = btn.dataset.period || "today";
+        if (currentState) renderUsage(currentState);
       });
     });
 

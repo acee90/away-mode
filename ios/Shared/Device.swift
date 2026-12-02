@@ -33,6 +33,35 @@ enum PowerProfileMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+struct PowerPeriodSummary: Decodable, Equatable {
+    var normalAvgW: Double? = nil
+    var remoteAvgW: Double? = nil
+    var deltaW: Double? = nil
+    var deltaPercent: Int? = nil
+    var savedWh: Double? = nil
+    var savedWon: Double? = nil
+    var remoteSec: Double? = nil
+    var normalSec: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case normalAvgW = "normal_avg_w"
+        case remoteAvgW = "remote_avg_w"
+        case deltaW = "delta_w"
+        case deltaPercent = "delta_percent"
+        case savedWh = "saved_wh"
+        case savedWon = "saved_won"
+        case remoteSec = "remote_sec"
+        case normalSec = "normal_sec"
+    }
+}
+
+struct PowerHistory: Decodable, Equatable {
+    var today: PowerPeriodSummary? = nil
+    var week: PowerPeriodSummary? = nil
+    var month: PowerPeriodSummary? = nil
+    var quarter: PowerPeriodSummary? = nil
+}
+
 struct PowerStats: Decodable, Equatable {
     var normalAvgW: Double? = nil
     var remoteAvgW: Double? = nil
@@ -41,6 +70,7 @@ struct PowerStats: Decodable, Equatable {
     var deltaPercent: Int? = nil
     var savedWh: Double? = nil
     var savedWon: Double? = nil
+    var history: PowerHistory? = nil
 
     enum CodingKeys: String, CodingKey {
         case normalAvgW = "normal_avg_w"
@@ -50,6 +80,7 @@ struct PowerStats: Decodable, Equatable {
         case deltaPercent = "delta_percent"
         case savedWh = "saved_wh"
         case savedWon = "saved_won"
+        case history
     }
 }
 
