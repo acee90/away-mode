@@ -12,6 +12,7 @@ Ubuntu Desktop과 Windows PC의 물리 모니터를 원격으로 켜고 끄며,<
   <a href="#빠른-시작"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white" alt="Windows" height="20" /></a>
   <a href="#2-ios-앱--위젯--제어-센터"><img src="https://img.shields.io/badge/iOS-17%2B%20App%20%26%20Widgets-000000?logo=apple&logoColor=white" alt="iOS" height="20" /></a>
   <a href="#한눈에-보는-작동-방식"><img src="https://img.shields.io/badge/Relay-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white" alt="Cloudflare Relay" height="20" /></a>
+  <a href="docs/benchmarks.md"><img src="https://img.shields.io/badge/Rust-Native%20Binary-CE422B?logo=rust&logoColor=white" alt="Rust Native Binary" height="20" /></a>
 </p>
 
 [핵심 기능](#왜-away-mode인가요) · [빠른 시작](#빠른-시작) · [사용 매뉴얼](#사용-매뉴얼) · [CLI &amp; 자동화](#cli-ssh-webhook-mcp) · [설정 가이드](#설정-및-관리)
@@ -68,7 +69,7 @@ flowchart LR
 
 ### Ubuntu Desktop
 
-터미널에서 한 줄 명령어로 설치 및 업데이트할 수 있습니다. (`systemd --user` 서비스 등록, `input` 그룹/udev 규칙, `vkms` 가상 디스플레이, 앱 목록 등록이 자동으로 구성됩니다.)
+터미널에서 한 줄 명령어로 설치 및 업데이트할 수 있습니다. (Python이나 `git` 없이 Cloudflare R2에서 검증된 네이티브 Rust 단일 바이너리를 내려받아 `systemd --user` 서비스, `input`/RAPL udev 규칙, `vkms` 가상 디스플레이, 앱 목록 등록까지 자동으로 구성합니다.)
 
 ```bash
 curl -fsSL https://away-mode-relay.outshinelee.workers.dev/install.sh | bash
@@ -76,7 +77,7 @@ curl -fsSL https://away-mode-relay.outshinelee.workers.dev/install.sh | bash
 
 ### Windows 10 / 11 (PowerShell)
 
-PowerShell에서 한 줄 명령어로 설치 및 업데이트할 수 있습니다. (Python 3 확인/설치, 시작 프로그램 등록, 백그라운드 데몬 및 시스템 트레이가 실행됩니다.)
+PowerShell에서 한 줄 명령어로 설치 및 업데이트할 수 있습니다. (별도 Python 설치 없이 Cloudflare R2에서 네이티브 Rust 단일 바이너리를 내려받아 시작 프로그램 등록 및 백그라운드 데몬을 실행합니다.)
 
 ```powershell
 irm https://away-mode-relay.outshinelee.workers.dev/install.ps1 | iex
@@ -213,14 +214,19 @@ Claude, Gemini, GPT 등 MCP 호환 클라이언트에 `away-mode mcp` (또는 `a
 ## 개발 및 테스트
 
 ```bash
-# Python 데몬 & 제어 로직 테스트
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+# Rust 데몬 · CLI · MCP 단위 테스트 및 릴리스 빌드
+cd rust && cargo test
+cd rust && cargo build --release
+
+# Cloudflare Workers 릴레이 타입체크 및 테스트
+cd relay && npm run typecheck && npm test
 
 # iOS 공유 모델 및 릴레이 통신 테스트 (Mac)
 swift test --package-path ios
 ```
 
 ### 관련 문서
-- [아키텍처 설명](아키텍쳐%20설명.md) — Python 선택 이유, 상태 머신, 2단계 전환, 모듈 구조
+- [아키텍처 설명](아키텍쳐%20설명.md) — Rust 네이티브 구조, 상태 머신, 2단계 전환, 모듈 구조
+- [성능 벤치마크](docs/benchmarks.md) — Python 대비 Rust 메모리·CPU·응답 속도 비교
 - [iOS 클라이언트 기획·설계서](docs/ios-client-design.md) — iOS 앱, 위젯, 지오펜싱 설계 상세
 - [브라우저 디자인 미리보기](docs/design/monitor-preview.html) — 설치 없이 UI/차트 확인
