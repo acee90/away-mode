@@ -202,6 +202,7 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
             defer { self.finish(id, token: token) }
             let message: String
             let failed: Bool
+            var shouldNotify = device.home.notify
             do {
                 try await RelayHTTPClient.retryTransient {
                     try Task.checkCancellation()
@@ -213,14 +214,16 @@ final class GeofenceManager: NSObject, @preconcurrency CLLocationManagerDelegate
                     : "\(source.rawValue) 감지 · 전환 요청을 전달했습니다. PC 상태는 앱에서 확인하세요."
                 failed = false
             } catch {
-                message = (error as? RelayError) == .offline
+                let offline = (error as? RelayError) == .offline
+                if offline { shouldNotify = false }
+                message = offline
                     ? "PC가 오프라인이라 자동 전환에 실패했습니다."
                     : "자동 전환 요청 실패 · 앱에서 PC 상태를 확인하세요. \(error.localizedDescription)"
                 failed = true
             }
             guard !Task.isCancelled, self.jobs[id]?.token == token else { return }
             self.record(device, source: source, command: command, message: message, failed: failed)
-            if device.home.notify { self.notifications.deliver(title: device.name, message: message) }
+            if shouldNotify { self.notifications.deliver(title: device.name, message: message) }
         }
         jobs[id] = Job(token: token, device: device, command: command, task: task, backgroundID: background)
         scheduled = true
