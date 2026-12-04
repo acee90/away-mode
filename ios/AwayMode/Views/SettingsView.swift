@@ -44,7 +44,12 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(store.state?.deviceOnline != true)
+                    .disabled(store.connection != .connected || store.state?.deviceOnline != true)
+
+                    if power.profileMode == PowerProfileMode.adaptive.rawValue {
+                        AdaptiveProfileStatus(power: power, state: store.state,
+                                              connected: store.connection == .connected)
+                    }
 
                     LazyVGrid(columns: telemetryColumns, spacing: 10) {
                         if let totalW = power.totalPowerW {
@@ -184,17 +189,23 @@ struct SettingsView: View {
                 if store.records.isEmpty {
                     Text("아직 이 PC의 전환 기록이 없습니다.").foregroundStyle(.secondary)
                 }
-                ForEach(store.records) { entry in
-                    VStack(alignment: .leading, spacing: 5) {
+                ForEach(store.records.prefix(3)) { entry in
+                    ViewThatFits(in: .horizontal) {
                         HStack {
-                            Text("\(entry.source.rawValue) · \(entry.command.mode.label)").font(.headline)
+                            ActivityTitle(entry: entry)
                             Spacer()
-                            if entry.failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityLabel("확인 필요") }
+                            activityDate(entry)
                         }
-                        Text(entry.displayMessage).font(.subheadline)
-                        Text(entry.date.formatted(date: .abbreviated, time: .standard))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical, 3)
+                        VStack(alignment: .leading, spacing: 3) {
+                            ActivityTitle(entry: entry)
+                            activityDate(entry)
+                        }
+                    }
+                }
+                if !store.records.isEmpty {
+                    NavigationLink(value: DashboardRoute.activity) {
+                        LabeledContent("전체 기록 보기", value: "\(store.records.count)건")
+                    }
                 }
             }
         }
@@ -242,5 +253,79 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func activityDate(_ entry: ActivityRecord) -> some View {
+        Text(entry.date.formatted(.dateTime.month().day().hour().minute()))
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+private struct AdaptiveProfileStatus: View {
+    let power: PowerTelemetry
+    let state: DeviceState?
+    let connected: Bool
+
+    private var online: Bool { connected && state?.deviceOnline == true }
+
+    private var stage: String {
+        guard online else { return "연결 대기" }
+        guard state?.hasReport == true else { return "상태 확인 중" }
+        guard state?.mode == .off else { return "REMOTE 모드 대기" }
+        return power.profile == nil ? "단계 확인 중" : power.profileLabel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LabeledContent("현재 자동 단계") {
+                Text(stage).bold().foregroundStyle(Color.accentColor)
+            }
+            if online, let load = power.cpuPercent, (0...100).contains(load) {
+                let percent = (load / 100).formatted(.percent.precision(.fractionLength(0)))
+                VStack(alignment: .leading, spacing: 5) {
+                    LabeledContent("CPU 부하", value: percent)
+                        .font(.subheadline).monospacedDigit()
+                    ProgressView(value: load, total: 100)
+                        .progressViewStyle(.linear)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                LabeledContent("CPU 부하", value: online ? "측정값 없음" : "연결 대기")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct ActivityTitle: View {
+    let entry: ActivityRecord
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if entry.failed {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.orange).accessibilityLabel("확인 필요")
+            }
+            Text("\(entry.source.rawValue) · \(entry.command.mode.label)")
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+}
+
+struct ActivityHistoryView: View {
+    @Environment(AwayModeStore.self) private var store
+
+    var body: some View {
+        List(store.records) { entry in
+            VStack(alignment: .leading, spacing: 5) {
+                ActivityTitle(entry: entry)
+                Text(entry.displayMessage).font(.subheadline)
+                Text(entry.date.formatted(date: .abbreviated, time: .standard))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 3)
+        }
+        .navigationTitle("전체 실행 기록")
     }
 }

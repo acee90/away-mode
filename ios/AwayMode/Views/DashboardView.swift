@@ -1,5 +1,7 @@
 import SwiftUI
 
+enum DashboardRoute: Hashable { case settings, usage, activity }
+
 struct DashboardView: View {
     let device: PairingCredentials
     @Environment(AwayModeStore.self) private var store
@@ -15,10 +17,17 @@ struct DashboardView: View {
         case .idle, .connecting: return "PC에 연결 중…"
         case .retrying: return "다시 연결 중…"
         case .unauthorized: return "PC 다시 연결 필요"
-        case .connected: return store.state?.deviceOnline == true ? "온라인" : "오프라인"
+        case .connected:
+            if store.pending != nil { return "PC 응답 대기 중…" }
+            if !online { return reportedMode == nil ? "오프라인" : "오프라인 · 마지막 확인 상태" }
+            return reportedMode == nil ? "모니터 상태 확인 중" : "온라인"
         }
     }
     private var online: Bool { store.connection == .connected && store.state?.deviceOnline == true }
+    private var reportedMode: MonitorPower? {
+        guard let state = store.state, state.hasReport else { return nil }
+        return state.mode
+    }
     private var automationText: String {
         guard device.home.enabled else { return "꺼짐" }
         if store.geofences.isMonitoring(device.id) { return "켜짐 · 반경 \(Int(device.home.radius))m" }
@@ -29,12 +38,7 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 statusCard
-                if let notice = store.notice {
-                    noticeBanner(notice)
-                }
-                NavigationLink {
-                    SettingsView(device: device)
-                } label: {
+                NavigationLink(value: DashboardRoute.settings) {
                     HStack(spacing: 12) {
                         Image(systemName: "slider.horizontal.3").font(.title2).foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 4) {
@@ -47,6 +51,9 @@ struct DashboardView: View {
                     .padding().background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
                 }
                 .buttonStyle(.plain)
+                if let notice = store.notice {
+                    noticeBanner(notice)
+                }
             }
             .frame(maxWidth: 580).padding().frame(maxWidth: .infinity)
         }
@@ -65,7 +72,14 @@ struct DashboardView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { SettingsView(device: device) } label: { Label("세부 설정", systemImage: "gearshape") }
+                NavigationLink(value: DashboardRoute.settings) { Label("세부 설정", systemImage: "gearshape") }
+            }
+        }
+        .navigationDestination(for: DashboardRoute.self) { route in
+            switch route {
+            case .settings: SettingsView(device: device)
+            case .usage: UsageView()
+            case .activity: ActivityHistoryView()
             }
         }
         .sheet(isPresented: $repairing) { NavigationStack { PairingView() } }
@@ -121,34 +135,17 @@ struct DashboardView: View {
                 Spacer()
             }.frame(minHeight: 44)
 
-            if let state = store.state, state.hasReport {
-                ZStack {
-                    Image("MonitorBody").resizable().scaledToFit()
-                    Image("MonitorLight").resizable().scaledToFit().opacity(state.mode == .on ? 1 : 0)
-                }
-                .aspectRatio(240 / 132.0, contentMode: .fit).frame(maxWidth: 174)
-                .opacity(online ? 1 : 0.6)
-                .animation(reduceMotion ? nil : .timingCurve(0.2, 0, 0, 1, duration: 0.3), value: state.mode)
-                .accessibilityHidden(true)
-                powerSwitch(state).padding(.top, 8)
-                if store.pending != nil || !online {
-                    Text(store.pending != nil ? "PC 응답 대기 중…" : "마지막으로 확인한 상태")
-                        .font(.footnote).foregroundStyle(MonitorStyle.secondaryText).padding(.top, 4)
-                }
-            } else if store.connection == .unauthorized {
-                VStack(spacing: 12) {
-                    Text("PC 연결 인증이 만료되었습니다").font(.headline)
-                    Button("다시 연결") { repairing = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(MonitorStyle.switchOn)
-                        .foregroundStyle(MonitorStyle.ink)
-                }
-                .padding(.vertical, 20)
-            } else {
-                Text("모니터 상태 확인 중").font(.headline).padding(.vertical, 24)
+            ZStack {
+                Image("MonitorBody").resizable().scaledToFit()
+                Image("MonitorLight").resizable().scaledToFit().opacity(reportedMode == .on ? 1 : 0)
             }
+            .aspectRatio(240 / 132.0, contentMode: .fit).frame(maxWidth: 174)
+            .opacity(reportedMode == nil ? 0.35 : online ? 1 : 0.6)
+            .animation(reduceMotion || reportedMode == nil ? nil : .easeOut(duration: 0.22), value: reportedMode)
+            .accessibilityHidden(true)
+            powerControl.padding(.top, 8)
             Divider().overlay(.white.opacity(0.25)).padding(.top, 16)
-            HomeStatsStrip(state: store.state, online: online)
+            SavingsTicker(state: store.state, online: online)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
@@ -156,18 +153,43 @@ struct DashboardView: View {
         .background(MonitorStyle.card, in: RoundedRectangle(cornerRadius: 22))
     }
 
-    private func powerSwitch(_ state: DeviceState) -> some View {
-        let isRemote = (store.pending?.mode ?? state.mode) == .off
+    @ViewBuilder private var powerControl: some View {
+        if store.connection == .unauthorized {
+            Button { repairing = true } label: {
+                powerRow(detail: "인증 필요") { Text("다시 연결").font(.headline).foregroundStyle(MonitorStyle.accent) }
+            }
+            .buttonStyle(.plain)
+        } else if let mode = reportedMode {
+            powerSwitch(mode)
+        } else {
+            powerRow(detail: "상태 확인 중") {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(MonitorStyle.secondaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(MonitorStyle.switchOff, in: Capsule())
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("모니터 전원 상태 미확인")
+        }
+    }
+
+    private func powerRow<Control: View>(detail: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("REMOTE 모드").font(.title3.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(MonitorStyle.secondaryText)
+            }
+            Spacer(minLength: 0)
+            control().frame(width: switchWidth, height: switchHeight)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func powerSwitch(_ mode: MonitorPower) -> some View {
+        let isRemote = (store.pending?.mode ?? mode) == .off
         let binding = Binding(get: { isRemote }, set: { store.send($0 ? .turnMonitorOff : .turnMonitorOn) })
         return Button { binding.wrappedValue.toggle() } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("REMOTE 모드").font(.title3.weight(.semibold))
-                    Text(isRemote ? "모니터 꺼짐" : "모니터 켜짐")
-                        .font(.caption)
-                        .foregroundStyle(MonitorStyle.secondaryText)
-                }
-                Spacer(minLength: 0)
+            powerRow(detail: isRemote ? "모니터 꺼짐" : "모니터 켜짐") {
                 ZStack {
                     Text(verbatim: isRemote ? "ON" : "OFF")
                         .font(.system(.title3, design: .rounded, weight: .bold))
@@ -178,11 +200,10 @@ struct DashboardView: View {
                         .frame(maxWidth: .infinity, alignment: isRemote ? .trailing : .leading)
                         .padding(.horizontal, 7)
                 }
-                .frame(width: switchWidth).frame(minHeight: switchHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(isRemote ? MonitorStyle.switchOn : MonitorStyle.switchOff, in: Capsule())
                 .overlay { Capsule().strokeBorder(.white.opacity(isRemote ? 0 : 0.32)) }
             }
-            .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isRemote)
@@ -192,60 +213,78 @@ struct DashboardView: View {
 
 }
 
-private struct HomeStatsStrip: View {
+private struct SavingsTicker: View {
     let state: DeviceState?
     let online: Bool
+    @State private var showCost = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         TimelineView(.everyMinute) { tick in
-            let session = state?.offSession(at: tick.date)
+            let session = online ? state?.offSession(at: tick.date) : nil
             let today = state?.usage?.summary(.day, at: tick.date, live: online).savings
             let active = session ?? today
+            let label = session != nil ? "REMOTE 유지" : "오늘 누적"
             let running = session != nil || (online && state?.usage?.activeSince != nil)
-            let monitorText: String = {
-                guard let state, state.hasReport else { return "--" }
-                return state.mode == .off ? "꺼짐" : "켜짐"
-            }()
-            let savingsText: String = {
-                if let saved = state?.power?.stats?.savedWh, saved > 0 {
-                    return "\(Int(saved.rounded())) Wh"
-                }
-                return active?.energyText ?? "0 Wh"
-            }()
-
-            NavigationLink { UsageView() } label: {
+            let stats = state?.power?.stats
+            let wh = stats?.history?.today?.savedWh ?? stats?.savedWh
+            let won = stats?.history?.today?.savedWon ?? stats?.savedWon
+            let energy = wh.map { "오늘 " + $0.formatted(.number.precision(.fractionLength(0...1))) + " Wh" }
+                ?? active?.energyText
+            let cost = won.map { "오늘 약 " + $0.formatted(.number.precision(.fractionLength(0))) + "원" }
+                ?? (wh == nil ? active.map { "약 " + $0.costText } : nil)
+            let rotates = energy != nil && cost != nil && !reduceMotion && !voiceOver && scenePhase == .active
+            let layout = typeSize >= .xxxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 8))
+            NavigationLink(value: DashboardRoute.usage) {
                 HStack(spacing: 8) {
-                    VStack(spacing: 2) {
-                        Text("유지시간").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
-                        if let active {
-                            SavingsClock(savings: active, asOf: tick.date, running: running)
-                                .font(.caption.weight(.semibold)).monospacedDigit()
-                        } else {
-                            Text("0분").font(.caption.weight(.semibold))
+                    Image(systemName: "chart.bar.fill").foregroundStyle(MonitorStyle.accent)
+                    layout {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(label).foregroundStyle(MonitorStyle.secondaryText)
+                            Group {
+                                if let active {
+                                    SavingsClock(savings: active, asOf: tick.date, running: running)
+                                } else {
+                                    Text(verbatim: "--:--:--")
+                                }
+                            }.fontWeight(.semibold).monospacedDigit()
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        ZStack(alignment: .trailing) {
+                            Text((showCost ? cost : energy) ?? energy ?? cost ?? "기록 대기 중")
+                                .fontWeight(.semibold).monospacedDigit()
+                                .id(showCost).transition(.push(from: .bottom))
+                        }.clipped()
                     }
-                    .frame(maxWidth: .infinity)
-
-                    VStack(spacing: 2) {
-                        Text("절약 예상").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
-                        Text(savingsText).font(.caption.weight(.semibold)).monospacedDigit()
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    VStack(spacing: 2) {
-                        Text("모니터").font(.caption2).foregroundStyle(MonitorStyle.secondaryText)
-                        Text(monitorText).font(.caption.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
+                    Image(systemName: "chevron.forward").foregroundStyle(MonitorStyle.secondaryText)
                 }
-                .padding(.vertical, 8)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .font(.caption)
+                .padding(.vertical, 6)
+                .frame(minHeight: 46).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("절약 기록 보기")
+            .accessibilityValue([active.map { label + " " + $0.durationText }, energy, cost]
+                .compactMap { $0 }.joined(separator: ", "))
+            .task(id: rotates) {
+                showCost = false
+                guard rotates else { return }
+                do {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .seconds(4))
+                        withAnimation(.easeInOut(duration: 0.3)) { showCost.toggle() }
+                    }
+                } catch { return }
+            }
         }
     }
+
 }
 
 #if DEBUG

@@ -23,10 +23,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 struct AwayModeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
+    @State private var path: [DashboardRoute] = []
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
+            NavigationStack(path: $path) {
                 if let error = delegate.store.loadError {
                     ContentUnavailableView {
                         Label("페어링 정보 접근 실패", systemImage: "lock")
@@ -41,7 +42,7 @@ struct AwayModeApp: App {
                     PairingView()
                 }
             }
-            .id(delegate.store.roster.selectedID)
+            .onChange(of: delegate.store.roster.selectedID) { _, _ in path = [] }
             .environment(delegate.store)
             .tint(.teal)
             .onChange(of: phase, initial: true) { _, phase in
