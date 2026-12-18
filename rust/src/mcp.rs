@@ -6,7 +6,7 @@ fn tools_list() -> Value {
     json!([
         {
             "name": "away_mode_status",
-            "description": "Read the physical monitor state (NORMAL means ON, REMOTE means OFF), live CPU/GPU power & thermal telemetry, and NORMAL vs REMOTE power savings stats.",
+            "description": "Read the physical monitor state (NORMAL means ON, REMOTE means OFF), live CPU/GPU power, thermal & PC fan speed telemetry, and NORMAL vs REMOTE power savings stats.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         },
         {
@@ -36,6 +36,20 @@ fn tools_list() -> Value {
                     }
                 },
                 "required": ["profile"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "away_mode_set_fan",
+            "description": "Control a writable PC PWM fan speed ('manual' with 0..100 percent) or restore automatic fan curve ('auto'). Use fan_id from away_mode_status (or 'all').",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fan_id": { "type": "string" },
+                    "mode": { "type": "string", "enum": ["auto", "manual"] },
+                    "percent": { "type": "integer", "minimum": 0, "maximum": 100 }
+                },
+                "required": ["fan_id", "mode"],
                 "additionalProperties": false
             }
         }
@@ -83,6 +97,22 @@ pub async fn handle_mcp_request(req: &Value, client: &AwayModeClient) -> Option<
                         }));
                     }
                     client.set_power_profile(prof).await
+                }
+                "away_mode_set_fan" => {
+                    let fan_id = args.get("fan_id").and_then(|v| v.as_str()).unwrap_or("");
+                    let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+                    if fan_id.is_empty() || mode.is_empty() {
+                        return Some(json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": { "code": -32602, "message": "Missing required arguments: fan_id, mode" }
+                        }));
+                    }
+                    let percent = args
+                        .get("percent")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u8::try_from(v).ok());
+                    client.set_fan(fan_id, mode, percent).await
                 }
                 _ => {
                     return Some(json!({
@@ -168,7 +198,8 @@ mod tests {
                 "away_mode_on",
                 "away_mode_off",
                 "away_mode_toggle",
-                "away_mode_set_power_profile"
+                "away_mode_set_power_profile",
+                "away_mode_set_fan"
             ]
         );
     }

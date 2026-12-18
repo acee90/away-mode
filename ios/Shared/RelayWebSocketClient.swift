@@ -43,6 +43,23 @@ enum RelayWebSocketClient {
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
+    static func sendFanControl(fanId: String, mode: String, percent: Int?, on socket: URLSessionWebSocketTask) async throws {
+        struct FanCommandPayload: Encodable {
+            let type = "command"
+            let action = "set_fan"
+            let fanId: String
+            let mode: String
+            let percent: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case type, action, mode, percent
+                case fanId = "fan_id"
+            }
+        }
+        let data = try JSONEncoder().encode(FanCommandPayload(fanId: fanId, mode: mode, percent: percent))
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
     static func snapshot(for device: PairingCredentials, session: URLSession) async throws -> DeviceState {
         let socket = try open(for: device, session: session)
         let timeout = Task {

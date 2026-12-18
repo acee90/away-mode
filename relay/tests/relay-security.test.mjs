@@ -9,6 +9,7 @@ import {
   hashTokenTag,
   isRateLimited,
   normalizeCode,
+  normalizeFanCommand,
   normalizePairToken,
   normalizePowerProfile,
   parseReleasePath,
@@ -45,6 +46,31 @@ test("pairing code and token normalization", () => {
   assert.equal(normalizePowerProfile(" Power-Saver "), "power-saver");
   assert.equal(normalizePowerProfile("adaptive"), "adaptive");
   assert.equal(normalizePowerProfile("invalid"), "");
+
+  assert.deepEqual(normalizeFanCommand({ fan_id: "amdgpu:1", mode: "auto" }), {
+    fan_id: "amdgpu:1",
+    mode: "auto",
+  });
+  assert.deepEqual(normalizeFanCommand({ fan_id: "all", mode: "MANUAL", percent: 50 }), {
+    fan_id: "all",
+    mode: "manual",
+    percent: 50,
+  });
+  assert.deepEqual(normalizeFanCommand({ fan_id: "nct6775:2", mode: "manual", percent: 0 }), {
+    fan_id: "nct6775:2",
+    mode: "manual",
+    percent: 0,
+  });
+  assert.deepEqual(normalizeFanCommand({ fan_id: "nct6775:2", mode: "manual", percent: 100 }), {
+    fan_id: "nct6775:2",
+    mode: "manual",
+    percent: 100,
+  });
+  assert.equal(normalizeFanCommand({ fan_id: "../bad", mode: "auto" }), null);
+  assert.equal(normalizeFanCommand({ fan_id: "amdgpu:1", mode: "manual" }), null);
+  assert.equal(normalizeFanCommand({ fan_id: "amdgpu:1", mode: "manual", percent: 101 }), null);
+  assert.equal(normalizeFanCommand({ fan_id: "amdgpu:1", mode: "manual", percent: -1 }), null);
+  assert.equal(normalizeFanCommand({ fan_id: "amdgpu:1", mode: "turbo", percent: 50 }), null);
 });
 
 test("IP rate limiting blocks after max failures and resets after clear or window", () => {

@@ -108,6 +108,25 @@ final class AwayModeStore {
         }
     }
 
+    func setFan(fanId: String, mode: String, percent: Int? = nil) {
+        guard let selected else { return }
+        if let socket {
+            Task {
+                do {
+                    try await RelayWebSocketClient.sendFanControl(fanId: fanId, mode: mode, percent: percent, on: socket)
+                } catch {
+                    do { try await api.setFan(fanId: fanId, mode: mode, percent: percent, device: selected) }
+                    catch { self.notice = error.localizedDescription }
+                }
+            }
+        } else {
+            Task {
+                do { try await api.setFan(fanId: fanId, mode: mode, percent: percent, device: selected) }
+                catch { self.notice = error.localizedDescription }
+            }
+        }
+    }
+
     func select(_ id: UUID) {
         guard roster.devices.contains(where: { $0.id == id }), id != roster.selectedID else { return }
         var updated = roster

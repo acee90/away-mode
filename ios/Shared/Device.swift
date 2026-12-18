@@ -84,6 +84,35 @@ struct PowerStats: Decodable, Equatable {
     }
 }
 
+struct FanTelemetry: Decodable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let driver: String
+    let channel: Int
+    var rpm: Int? = nil
+    var minRpm: Int? = nil
+    var maxRpm: Int? = nil
+    var percent: Int? = nil
+    var mode: String
+    var controllable: Bool
+    var writable: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, driver, channel, rpm, percent, mode, controllable, writable
+        case minRpm = "min_rpm"
+        case maxRpm = "max_rpm"
+    }
+
+    var modeLabel: String {
+        switch mode {
+        case "auto": return "자동"
+        case "manual": return "수동"
+        case "full": return "최대"
+        default: return "읽기 전용"
+        }
+    }
+}
+
 struct PowerTelemetry: Decodable, Equatable {
     var profile: String? = nil
     var profileMode: String? = nil
@@ -95,6 +124,9 @@ struct PowerTelemetry: Decodable, Equatable {
     var cpuPowerW: Double? = nil
     var gpuPowerW: Double? = nil
     var totalPowerW: Double? = nil
+    var fans: [FanTelemetry]? = nil
+    var fanFailsafeTempC: Double? = nil
+    var fanFailsafeTriggered: Bool? = nil
     var stats: PowerStats? = nil
 
     enum CodingKeys: String, CodingKey {
@@ -108,6 +140,9 @@ struct PowerTelemetry: Decodable, Equatable {
         case cpuPowerW = "cpu_power_w"
         case gpuPowerW = "gpu_power_w"
         case totalPowerW = "total_power_w"
+        case fans
+        case fanFailsafeTempC = "fan_failsafe_temp_c"
+        case fanFailsafeTriggered = "fan_failsafe_triggered"
         case stats
     }
 

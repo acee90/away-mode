@@ -214,6 +214,19 @@ if [ -e /sys/class/powercap/intel-rapl:0/energy_uj ]; then
     NEED_RAPL=1
   fi
 fi
+NEED_HWMON=0
+if ls /sys/class/hwmon/hwmon*/pwm[0-9] >/dev/null 2>&1; then
+  if [ ! -f /etc/udev/rules.d/99-away-mode-hwmon.rules ]; then
+    NEED_HWMON=1
+  else
+    for pwm_file in /sys/class/hwmon/hwmon*/pwm[0-9]; do
+      if [ -e "${pwm_file}" ] && [ ! -w "${pwm_file}" ]; then
+        NEED_HWMON=1
+        break
+      fi
+    done
+  fi
+fi
 
 run_sudo() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -227,7 +240,7 @@ run_sudo() {
   fi
 }
 
-if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" -eq 1 ] || [ "${NEED_RAPL}" -eq 1 ]; then
+if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" -eq 1 ] || [ "${NEED_RAPL}" -eq 1 ] || [ "${NEED_HWMON}" -eq 1 ]; then
   if [ "${NEED_INPUT}" -eq 1 ]; then
     run_sudo usermod -aG input "${USER}" || true
     printf '%s\n' '# Allow members of the '\''input'\'' group (and active local session via uaccess) to read /dev/input/event*' \
@@ -241,6 +254,14 @@ if [ "${NEED_INPUT}" -eq 1 ] || [ "${NEED_SYMLINK}" -eq 1 ] || [ "${NEED_VKMS}" 
       | run_sudo tee /etc/udev/rules.d/99-away-mode-rapl.rules >/dev/null || true
     run_sudo udevadm control --reload-rules || true
     run_sudo chmod a+r /sys/class/powercap/intel-rapl:0/energy_uj || true
+  fi
+  if [ "${NEED_HWMON}" -eq 1 ]; then
+    run_sudo usermod -aG input "${USER}" || true
+    printf '%s\n' '# Allow members of the '\''input'\'' group to control hwmon PWM fan speeds' \
+      'SUBSYSTEM=="hwmon", ACTION=="add|change", RUN+="/bin/sh -c '\''for f in /sys$devpath/pwm[0-9] /sys$devpath/pwm[0-9]_enable /sys$devpath/pwm[0-9][0-9] /sys$devpath/pwm[0-9][0-9]_enable; do [ -e \"$f\" ] && chgrp input \"$f\" && chmod 0660 \"$f\"; done'\''"' \
+      | run_sudo tee /etc/udev/rules.d/99-away-mode-hwmon.rules >/dev/null || true
+    run_sudo udevadm control --reload-rules || true
+    run_sudo udevadm trigger --subsystem-match=hwmon || true
   fi
   if [ "${NEED_VKMS}" -eq 1 ]; then
     run_sudo modprobe vkms || true

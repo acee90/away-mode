@@ -105,6 +105,25 @@ pub fn build_tray_view_model(status: &Value) -> TrayViewModel {
         tip_lines.push(detail);
     }
     tip_lines.push(format!("원격 프로필: {profile_ko}"));
+    if let Some(fans) = power.and_then(|p| p.get("fans")).and_then(|f| f.as_array()) {
+        let mut fan_parts = Vec::new();
+        for f in fans.iter().take(3) {
+            let fname = f.get("name").and_then(|v| v.as_str()).unwrap_or("Fan");
+            let rpm = f.get("rpm").and_then(|v| v.as_u64());
+            let pct = f.get("percent").and_then(|v| v.as_u64());
+            let fmode = f.get("mode").and_then(|v| v.as_str()).unwrap_or("auto");
+            let detail = match (rpm, pct) {
+                (Some(r), Some(p)) if fmode == "manual" => format!("{fname} {r} RPM ({p}%)"),
+                (Some(r), _) => format!("{fname} {r} RPM ({fmode})"),
+                (None, Some(p)) => format!("{fname} {p}%"),
+                (None, None) => continue,
+            };
+            fan_parts.push(detail);
+        }
+        if !fan_parts.is_empty() {
+            tip_lines.push(format!("팬: {}", fan_parts.join(", ")));
+        }
+    }
     if let (Some(wh), Some(won)) = (today_wh, today_won) {
         if wh > 0.0 {
             tip_lines.push(format!("오늘 절감: {wh:.1}Wh ({won:.0}원)"));

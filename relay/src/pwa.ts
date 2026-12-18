@@ -276,6 +276,26 @@ export const PWA_HTML = `<!DOCTYPE html>
       margin: 0;
     }
     .err { color: #fca5a5; font-size: 13px; min-height: 18px; margin-bottom: 8px; text-align: center; }
+    .fan-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+    .fan-row {
+      background: var(--card2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .fan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .fan-mode {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, .16);
+      color: var(--muted);
+    }
+    .fan-mode.manual { background: rgba(56, 189, 248, .18); color: var(--accent); }
+    .fan-ctrl { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .fan-slider { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .fan-slider:disabled { opacity: .45; cursor: not-allowed; }
     .notice {
       font-size: 12px;
       color: var(--muted);
@@ -403,6 +423,19 @@ export const PWA_HTML = `<!DOCTYPE html>
         </div>
       </div>
 
+      <!-- PC Fan Speed & PWM Control -->
+      <div id="advFanCard" class="card hidden">
+        <div class="topbar">
+          <span style="font-size:14px;font-weight:700;">PC 팬 속도 &amp; 제어</span>
+          <button id="fanAllAutoBtn" class="btn-sm hidden">전체 자동</button>
+        </div>
+        <div id="advFanList" class="fan-list"></div>
+        <div id="advFanFailsafeNote" class="sub hidden" style="margin-top:10px;font-size:12px;color:var(--warn);"></div>
+        <div id="advFanPermNote" class="sub hidden" style="margin-top:10px;font-size:12px;">
+          일부 팬은 Linux hwmon 쓰기 권한(99-away-mode-hwmon.rules)이 필요합니다.
+        </div>
+      </div>
+
       <!-- ON vs OFF Savings Comparison + Day/Week/Month History -->
       <div id="advUsageCard" class="card hidden">
         <div class="topbar" style="margin-bottom:10px;">
@@ -499,6 +532,11 @@ export const PWA_HTML = `<!DOCTYPE html>
     const periodSegBtns = document.querySelectorAll("#periodSeg button");
     const advPowerMetrics = document.getElementById("advPowerMetrics");
     const advRaplNote = document.getElementById("advRaplNote");
+    const advFanCard = document.getElementById("advFanCard");
+    const fanAllAutoBtn = document.getElementById("fanAllAutoBtn");
+    const advFanList = document.getElementById("advFanList");
+    const advFanFailsafeNote = document.getElementById("advFanFailsafeNote");
+    const advFanPermNote = document.getElementById("advFanPermNote");
     const advUsageCard = document.getElementById("advUsageCard");
     const advDeltaPill = document.getElementById("advDeltaPill");
     const advCompareBox = document.getElementById("advCompareBox");
@@ -522,6 +560,14 @@ export const PWA_HTML = `<!DOCTYPE html>
     let currentState = null;
     let screen = "home"; // "home" | "adv" | "pair"
     let usagePeriod = "today"; // "today" | "week" | "month"
+    let draggingFanId = null;
+
+    const FAN_MODE_LABELS = {
+      auto: "자동",
+      manual: "수동",
+      full: "최대",
+      readonly: "읽기 전용",
+    };
 
     const REASON_LABELS = {
       boot_init: "PC 서비스 시작",
@@ -782,8 +828,107 @@ export const PWA_HTML = `<!DOCTYPE html>
       const previewParts = [];
       if (typeof power.total_power_w === "number") previewParts.push("본체 " + power.total_power_w.toFixed(1) + "W");
       if (typeof power.cpu_temp_c === "number") previewParts.push("CPU " + power.cpu_temp_c.toFixed(1) + "°C");
+      if (Array.isArray(power.fans)) {
+        const activeFan = power.fans.find((f) => typeof f.rpm === "number" && f.rpm > 0);
+        if (activeFan) previewParts.push("팬 " + activeFan.rpm + " RPM");
+      }
       previewParts.push(advProfilePill.textContent);
       homeAdvPreview.textContent = previewParts.join(" · ");
+    }
+
+    function renderFans(power, online) {
+      const fans = power && Array.isArray(power.fans) ? power.fans : [];
+      if (fans.length === 0) {
+        advFanCard.classList.add("hidden");
+        return;
+      }
+      advFanCard.classList.remove("hidden");
+      const anyManual = fans.some((f) => f.writable && f.mode === "manual");
+      fanAllAutoBtn.classList.toggle("hidden", !anyManual);
+      fanAllAutoBtn.disabled = !online;
+
+      if (power && power.fan_failsafe_triggered) {
+        advFanFailsafeNote.textContent = "고온 보호(" + (power.fan_failsafe_temp_c || 85) + "°C)로 수동 팬 제어가 자동 모드로 복원되었습니다.";
+        advFanFailsafeNote.classList.remove("hidden");
+      } else {
+        advFanFailsafeNote.classList.add("hidden");
+      }
+      advFanPermNote.classList.toggle("hidden", !fans.some((f) => f.controllable && !f.writable));
+
+      if (draggingFanId) return;
+      advFanList.replaceChildren();
+      for (const fan of fans) {
+        const row = document.createElement("div");
+        row.className = "fan-row";
+
+        const head = document.createElement("div");
+        head.className = "fan-head";
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.style.fontSize = "13px";
+        title.style.fontWeight = "700";
+        title.textContent = fan.name || fan.id;
+        const sub = document.createElement("div");
+        sub.className = "sub";
+        sub.style.fontSize = "12px";
+        const rpmText = typeof fan.rpm === "number" ? (fan.rpm > 0 ? fan.rpm + " RPM" : "정지 (0 RPM)") : "--";
+        sub.textContent = typeof fan.percent === "number" ? (rpmText + " · " + fan.percent + "%") : rpmText;
+        left.append(title, sub);
+
+        const badge = document.createElement("span");
+        badge.className = "fan-mode" + (fan.mode === "manual" ? " manual" : "");
+        badge.textContent = FAN_MODE_LABELS[fan.mode] || fan.mode;
+        head.append(left, badge);
+        row.appendChild(head);
+
+        if (fan.controllable && fan.writable) {
+          const ctrl = document.createElement("div");
+          ctrl.className = "fan-ctrl";
+
+          const autoBtn = document.createElement("button");
+          autoBtn.className = "btn-sm";
+          if (fan.mode === "auto") {
+            autoBtn.style.background = "var(--accent)";
+            autoBtn.style.color = "var(--bg)";
+            autoBtn.style.borderColor = "transparent";
+          }
+          autoBtn.textContent = "자동";
+          autoBtn.disabled = !online;
+          autoBtn.addEventListener("click", () => sendCommand("set_fan", { fan_id: fan.id, mode: "auto" }));
+
+          const slider = document.createElement("input");
+          slider.type = "range";
+          slider.min = "0";
+          slider.max = "100";
+          slider.step = "5";
+          slider.className = "fan-slider";
+          slider.disabled = !online;
+          slider.value = String(typeof fan.percent === "number" ? fan.percent : 0);
+
+          const pctLbl = document.createElement("span");
+          pctLbl.style.fontSize = "12px";
+          pctLbl.style.fontWeight = "700";
+          pctLbl.style.minWidth = "38px";
+          pctLbl.style.textAlign = "right";
+          pctLbl.textContent = slider.value + "%";
+
+          slider.addEventListener("pointerdown", () => { draggingFanId = fan.id; });
+          slider.addEventListener("touchstart", () => { draggingFanId = fan.id; }, { passive: true });
+          slider.addEventListener("input", () => { pctLbl.textContent = slider.value + "%"; });
+          slider.addEventListener("change", () => {
+            draggingFanId = null;
+            sendCommand("set_fan", { fan_id: fan.id, mode: "manual", percent: Number(slider.value) });
+          });
+          slider.addEventListener("pointerup", () => {
+            setTimeout(() => { if (draggingFanId === fan.id) draggingFanId = null; }, 200);
+          });
+
+          ctrl.append(autoBtn, slider, pctLbl);
+          row.appendChild(ctrl);
+        }
+
+        advFanList.appendChild(row);
+      }
     }
 
     function renderUsage(state) {
@@ -934,6 +1079,7 @@ export const PWA_HTML = `<!DOCTYPE html>
 
       renderHomeStats(state);
       renderPower(state.power);
+      renderFans(state.power, online);
       renderUsage(state);
     }
 
@@ -1029,6 +1175,10 @@ export const PWA_HTML = `<!DOCTYPE html>
       btn.addEventListener("click", () => {
         sendCommand("set_power_profile", { profile: btn.dataset.prof });
       });
+    });
+
+    fanAllAutoBtn.addEventListener("click", () => {
+      sendCommand("set_fan", { fan_id: "all", mode: "auto" });
     });
 
     periodSegBtns.forEach((btn) => {

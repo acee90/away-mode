@@ -27,6 +27,10 @@ Use this skill when an AI agent (Claude, Gemini, GPT) or remote user needs to co
    - Remote SSH CLI: `away-mode --ssh <user>@<host> off`
    - Tailscale / HTTP: `away-mode --url http://<tailscale-ip>:8765 --token <X_TOKEN> off`
 
+4. **Monitor and control PC fan speeds** (hwmon RPM / PWM %, with thermal failsafe back to automatic control).
+   - MCP tool: `away_mode_set_fan` (`fan_id`, `mode`: `"auto"` or `"manual"`, optional `percent`: `0..100`)
+   - Local / inside-SSH CLI: `away-mode fans`, `away-mode set-fan <fan_id> manual <0..100>`, `away-mode set-fan all auto`
+
 ## MCP Server Configuration (Claude / Gemini / Cursor / OpenAI)
 
 ```json

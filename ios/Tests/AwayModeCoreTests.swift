@@ -34,7 +34,7 @@ final class AwayModeCoreTests: XCTestCase {
     }
 
     func testDeviceStateDecodesPowerTelemetry() throws {
-        let raw = #"{"deviceOnline":true,"mode":"REMOTE","lastReason":"display_woke_to_normal","lastChangedAt":"","power":{"profile":"power-saver","profile_mode":"adaptive","cpu_rapl_available":true,"cpu_percent":12.5,"mem_used_percent":40.0,"cpu_temp_c":42.1,"gpu_temp_c":39.0,"cpu_power_w":18.2,"gpu_power_w":3.0,"total_power_w":21.2,"stats":{"normal_avg_w":42.5,"remote_avg_w":21.0,"monitor_est_w":30.0,"delta_w":51.5,"delta_percent":71,"saved_wh":114.2,"saved_won":22.8,"history":{"today":{"saved_wh":114.2,"saved_won":22.8,"normal_avg_w":42.5,"remote_avg_w":21.0},"week":{"saved_wh":500.0,"saved_won":100.0},"month":{"saved_wh":1800.0,"saved_won":360.0},"quarter":{"saved_wh":4200.0,"saved_won":840.0}}}}}"#
+        let raw = #"{"deviceOnline":true,"mode":"REMOTE","lastReason":"display_woke_to_normal","lastChangedAt":"","power":{"profile":"power-saver","profile_mode":"adaptive","cpu_rapl_available":true,"cpu_percent":12.5,"mem_used_percent":40.0,"cpu_temp_c":42.1,"gpu_temp_c":39.0,"cpu_power_w":18.2,"gpu_power_w":3.0,"total_power_w":21.2,"fans":[{"id":"amdgpu:1","name":"GPU Fan","driver":"amdgpu","channel":1,"rpm":1250,"min_rpm":0,"max_rpm":3300,"percent":45,"mode":"manual","controllable":true,"writable":true}],"fan_failsafe_temp_c":85.0,"fan_failsafe_triggered":false,"stats":{"normal_avg_w":42.5,"remote_avg_w":21.0,"monitor_est_w":30.0,"delta_w":51.5,"delta_percent":71,"saved_wh":114.2,"saved_won":22.8,"history":{"today":{"saved_wh":114.2,"saved_won":22.8,"normal_avg_w":42.5,"remote_avg_w":21.0},"week":{"saved_wh":500.0,"saved_won":100.0},"month":{"saved_wh":1800.0,"saved_won":360.0},"quarter":{"saved_wh":4200.0,"saved_won":840.0}}}}}"#
         let state = try JSONDecoder().decode(DeviceState.self, from: Data(raw.utf8))
         XCTAssertEqual(state.changeSource, "물리 입력으로 복귀")
         XCTAssertEqual(state.power?.profileLabel, "절전")
@@ -42,6 +42,12 @@ final class AwayModeCoreTests: XCTestCase {
         XCTAssertEqual(state.power?.cpuPowerW, 18.2)
         XCTAssertEqual(state.power?.gpuPowerW, 3.0)
         XCTAssertEqual(state.power?.totalPowerW, 21.2)
+        XCTAssertEqual(state.power?.fans?.count, 1)
+        XCTAssertEqual(state.power?.fans?.first?.id, "amdgpu:1")
+        XCTAssertEqual(state.power?.fans?.first?.rpm, 1250)
+        XCTAssertEqual(state.power?.fans?.first?.percent, 45)
+        XCTAssertEqual(state.power?.fans?.first?.modeLabel, "수동")
+        XCTAssertEqual(state.power?.fanFailsafeTempC, 85.0)
         XCTAssertEqual(state.power?.stats?.deltaPercent, 71)
         XCTAssertEqual(state.power?.stats?.savedWh, 114.2)
         XCTAssertEqual(state.power?.stats?.history?.week?.savedWh, 500.0)

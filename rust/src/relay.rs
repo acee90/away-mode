@@ -318,6 +318,18 @@ async fn handle_relay_message(text: &str, sm: &Arc<StateManager>, clients_count:
             }
             true
         }
+        "set_fan" => {
+            let fan_id = msg.get("fan_id").and_then(|v| v.as_str()).unwrap_or("");
+            let mode = msg.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+            let percent = msg
+                .get("percent")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u8::try_from(v).ok());
+            if let Err(err) = sm.set_fan(fan_id, mode, percent, "relay") {
+                error!("Failed relay 'set_fan': {err}");
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -357,6 +369,13 @@ mod tests {
 
         handle_relay_message(r#"{"type":"command","action":"set_power_profile","profile":"power-saver"}"#, &sm, &clients).await;
         assert_eq!(sm.status()["power"]["profile_mode"], "power-saver");
+
+        handle_relay_message(r#"{"type":"command","action":"set_fan","fan_id":"amdgpu:1","mode":"manual","percent":55}"#, &sm, &clients).await;
+        assert_eq!(sm.status()["power"]["fans"][0]["mode"], "manual");
+        assert_eq!(sm.status()["power"]["fans"][0]["percent"], 55);
+
+        handle_relay_message(r#"{"type":"command","action":"set_fan","fan_id":"amdgpu:1","mode":"auto"}"#, &sm, &clients).await;
+        assert_eq!(sm.status()["power"]["fans"][0]["mode"], "auto");
 
         handle_relay_message(r#"{"type":"command","action":"off"}"#, &sm, &clients).await;
         assert_eq!(sm.mode(), Mode::NORMAL);

@@ -164,6 +164,16 @@ impl StateManager {
         self.notify_telemetry();
         Ok(self.status())
     }
+
+    pub fn set_fan(&self, fan_id: &str, mode: &str, percent: Option<u8>, reason: &str) -> Result<Value> {
+        self.power.set_fan(fan_id, mode, percent)?;
+        info!(
+            "Fan '{}' set to '{}' (percent={:?}, reason={})",
+            fan_id, mode, percent, reason
+        );
+        self.notify_telemetry();
+        Ok(self.status())
+    }
 }
 
 #[cfg(test)]
@@ -188,6 +198,10 @@ mod tests {
 
         let st = sm.set_power_profile("power-saver", "test").unwrap();
         assert_eq!(st["power"]["profile_mode"], "power-saver");
+
+        let st_fan = sm.set_fan("amdgpu:1", "manual", Some(60), "test").unwrap();
+        assert_eq!(st_fan["power"]["fans"][0]["mode"], "manual");
+        assert_eq!(st_fan["power"]["fans"][0]["percent"], 60);
 
         let r2 = sm.toggle("toggle").await.unwrap();
         assert_eq!(r2.current, Mode::NORMAL);

@@ -1,4 +1,7 @@
 use crate::config::{default_power_db_path, PowerConfig};
+#[cfg(test)]
+use crate::fan::FanInfo;
+use crate::fan::FanManager;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, Local};
@@ -609,6 +612,9 @@ pub trait PowerController: Send + Sync {
     fn set_power_profile_mode(&self, _profile_mode: &str, _is_remote: bool) -> Result<String> {
         Ok("none".into())
     }
+    fn set_fan(&self, _fan_id: &str, _mode: &str, _percent: Option<u8>) -> Result<()> {
+        Err(anyhow!("Fan control not supported"))
+    }
     fn telemetry(&self) -> Value {
         json!({})
     }
@@ -726,6 +732,7 @@ struct PowerState {
 pub struct PowerManager {
     state: Arc<Mutex<PowerState>>,
     history: Arc<PowerHistoryStore>,
+    fans: Arc<FanManager>,
     adaptive_stop: Mutex<Option<watch::Sender<bool>>>,
     monitor_stop: Mutex<Option<watch::Sender<bool>>>,
     on_update: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -736,6 +743,11 @@ impl PowerManager {
         let initial_rapl = read_cpu_rapl_uj(Path::new("/sys/class/powercap"))
             .map(|(uj, max_r)| (uj, max_r, Instant::now()));
         let history = Arc::new(PowerHistoryStore::new(history_db_path, 30.0, 200.0, 60.0)?);
+        let fans = Arc::new(FanManager::new(
+            PathBuf::from("/sys/class/hwmon"),
+            cfg.fan_failsafe_temp_c,
+            cfg.fan_restore_auto_on_exit,
+        ));
         let initial_times = read_cpu_times(Path::new("/proc/stat"));
         Ok(Self {
             state: Arc::new(Mutex::new(PowerState {
@@ -751,6 +763,7 @@ impl PowerManager {
                 inhibit_fd: None,
             })),
             history,
+            fans,
             adaptive_stop: Mutex::new(None),
             monitor_stop: Mutex::new(None),
             on_update: Mutex::new(None),
@@ -986,6 +999,11 @@ impl PowerController for PowerManager {
         Ok(mode)
     }
 
+    fn set_fan(&self, fan_id: &str, mode: &str, percent: Option<u8>) -> Result<()> {
+        self.fans.set_fan(fan_id, mode, percent)?;
+        Ok(())
+    }
+
     fn telemetry(&self) -> Value {
         let curr_times = read_cpu_times(Path::new("/proc/stat"));
         let hw = read_hwmon_telemetry(Path::new("/sys/class/hwmon"));
@@ -1031,6 +1049,11 @@ impl PowerController for PowerManager {
             let total = ((cpu_w.unwrap_or(0.0) + gpu_w.unwrap_or(0.0)) * 10.0).round() / 10.0;
             map.insert("total_power_w".into(), json!(total));
         }
+        map.insert("fans".into(), json!(self.fans.list_fans()));
+        map.insert("fan_failsafe_temp_c".into(), json!(self.fans.failsafe_temp_c()));
+        if self.fans.failsafe_triggered() {
+            map.insert("fan_failsafe_triggered".into(), json!(true));
+        }
         map.insert("stats".into(), self.history.snapshot(None));
         Value::Object(map)
     }
@@ -1047,6 +1070,7 @@ impl PowerController for PowerManager {
 
         let state = Arc::clone(&self.state);
         let history = Arc::clone(&self.history);
+        let fans = Arc::clone(&self.fans);
 
         tokio::spawn(async move {
             // Prime initial profile synchronously in background task via D-Bus
@@ -1090,6 +1114,12 @@ impl PowerController for PowerManager {
                             let total = ((cpu_w.unwrap_or(0.0) + gpu_w.unwrap_or(0.0)) * 10.0).round() / 10.0;
                             history.record(&get_mode(), total, dt, None);
                         }
+                        let max_temp = [hw.get("cpu_temp_c"), hw.get("gpu_temp_c")]
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .reduce(f64::max);
+                        fans.check_thermal_failsafe(max_temp);
                         debug!("Power telemetry sampled (mode={})", get_mode());
                         on_update();
                     }
@@ -1110,6 +1140,7 @@ impl PowerController for PowerManager {
 
     async fn cleanup(&self) {
         self.stop_monitoring();
+        self.fans.restore_all_auto();
         let _ = self.enter_normal().await;
         self.history.close();
     }
@@ -1120,6 +1151,8 @@ impl PowerController for PowerManager {
 pub struct MockPowerManager {
     pub inhibited: Mutex<bool>,
     pub profile_mode: Mutex<String>,
+    pub fan_mode: Mutex<String>,
+    pub fan_percent: Mutex<u8>,
 }
 
 #[cfg(test)]
@@ -1144,11 +1177,57 @@ impl PowerController for MockPowerManager {
         Ok(mode)
     }
 
+    fn set_fan(&self, fan_id: &str, mode: &str, percent: Option<u8>) -> Result<()> {
+        let id = fan_id.trim();
+        if id != "amdgpu:1" && !id.eq_ignore_ascii_case("all") {
+            return Err(anyhow!("Fan '{id}' not found"));
+        }
+        let m = mode.trim().to_lowercase();
+        if m != "auto" && m != "manual" {
+            return Err(anyhow!("Invalid fan mode: {mode}"));
+        }
+        if m == "manual" {
+            let p = percent.ok_or_else(|| anyhow!("percent required"))?;
+            if p > 100 {
+                return Err(anyhow!("percent out of range"));
+            }
+            *self.fan_percent.lock().unwrap() = p;
+        } else {
+            *self.fan_percent.lock().unwrap() = 0;
+        }
+        *self.fan_mode.lock().unwrap() = m;
+        Ok(())
+    }
+
     fn telemetry(&self) -> Value {
         let mode = self.profile_mode.lock().unwrap().clone();
+        let fan_mode = self.fan_mode.lock().unwrap().clone();
+        let fan_mode_str = if fan_mode.is_empty() { "auto" } else { &fan_mode };
+        let fan_pct = *self.fan_percent.lock().unwrap();
+        let rpm = if fan_mode_str == "manual" && fan_pct > 0 {
+            (fan_pct as u32) * 30
+        } else {
+            0
+        };
+        let fan = FanInfo {
+            id: "amdgpu:1".into(),
+            name: "GPU Fan".into(),
+            driver: "amdgpu".into(),
+            channel: 1,
+            rpm: Some(rpm),
+            min_rpm: Some(0),
+            max_rpm: Some(3300),
+            percent: Some(fan_pct),
+            mode: fan_mode_str.into(),
+            pwm_enable: Some(if fan_mode_str == "manual" { 1 } else { 2 }),
+            controllable: true,
+            writable: true,
+        };
         json!({
             "profile_mode": if mode.is_empty() { "adaptive" } else { &mode },
             "profile": "power-saver",
+            "fans": [fan],
+            "fan_failsafe_temp_c": 85.0,
         })
     }
 }
