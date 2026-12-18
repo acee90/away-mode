@@ -167,8 +167,11 @@ SSH로 접속한 환경(PC 또는 모바일 SSH 앱)에서는 추가 포트나 �
 away-mode on        # 모니터 끄기 (Away Mode 시작)
 away-mode off       # 모니터 켜기 (Away Mode 종료)
 away-mode toggle    # ON/OFF 전환
-away-mode status    # 현재 상태, 실시간 전력/온도 및 절감 요약 확인
+away-mode status    # 현재 상태, 실시간 전력/온도/팬 속도 및 절감 요약 확인
 away-mode history   # 일간·주간·월간·분기 전력 절감 기록 확인
+away-mode fans      # 팬 속도(RPM/%) 및 제어 가능 여부 확인
+away-mode set-fan amdgpu:1 manual 50   # 특정 팬 속도 수동 설정 (0~100%)
+away-mode set-fan all auto             # 모든 팬 자동 제어 복원
 away-mode pair      # 6자리 페어링 코드 & QR 출력
 away-mode gui       # GUI 설정 창 열기
 
@@ -189,7 +192,7 @@ curl -X POST "http://<로컬_또는_사설망_IP>:8765/webhook?state=on" \
 #### AI 에이전트 연동 (MCP 서버)
 Claude, Gemini, GPT 등 MCP 호환 클라이언트에 `away-mode mcp` (또는 `away-mode-mcp`)를 stdio 서버로 등록하면 AI 에이전트가 모니터 상태를 조회하고 제어할 수 있습니다.
 
-- 제공 도구: `away_mode_status`, `away_mode_on`, `away_mode_off`, `away_mode_toggle`
+- 제공 도구: `away_mode_status`, `away_mode_on`, `away_mode_off`, `away_mode_toggle`, `away_mode_set_power_profile`, `away_mode_set_fan`
 
 ---
 

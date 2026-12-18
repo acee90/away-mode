@@ -1,0 +1,2 @@
+# Allow members of the 'input' group to control hwmon PWM fan speeds
+SUBSYSTEM=="hwmon", ACTION=="add|change", RUN+="/bin/sh -c 'for f in /sys$devpath/pwm[0-9] /sys$devpath/pwm[0-9]_enable /sys$devpath/pwm[0-9][0-9] /sys$devpath/pwm[0-9][0-9]_enable; do [ -e \"$f\" ] && chgrp input \"$f\" && chmod 0660 \"$f\"; done'"

@@ -21,22 +21,22 @@ private final class FixtureRelay: URLProtocol {
                 body.append(contentsOf: bytes.prefix(n))
             }
         }
-        let fields = try? JSONDecoder().decode([String: String].self, from: body)
+        let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let status: Int
         let json: String
         if url.path == "/api/pair/claim" && request.httpMethod == "POST" {
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
-            if fields?["code"] == "482-910" {
+            if (fields?["code"] as? String) == "482-910" {
                 status = 200; json = #"{"deviceId":"pc","clientToken":"client","deviceName":"my-ubuntu"}"#
-            } else if fields?["token"] == "qr_tok_123" {
+            } else if (fields?["token"] as? String) == "qr_tok_123" {
                 status = 200; json = #"{"deviceId":"pc2","clientToken":"client2","deviceName":"workstation"}"#
             } else {
                 status = 404; json = #"{"error":"expired"}"#
             }
         } else if request.value(forHTTPHeaderField: "Authorization") != "Bearer client" {
             status = 401; json = #"{"error":"unauthorized"}"#
-        } else if url.path.hasSuffix("/command"), request.httpMethod == "POST", fields?["action"] == "on" {
+        } else if url.path.hasSuffix("/command"), request.httpMethod == "POST", (fields?["action"] as? String) == "on" {
             switch url.path {
             case "/api/device/offline/command":
                 status = 503; json = #"{"error":"device_offline"}"#
@@ -45,6 +45,14 @@ private final class FixtureRelay: URLProtocol {
             case "/api/device/pc/command":
                 status = 200; json = #"{"ok":true,"action":"on"}"#
             default: status = 400; json = "{}"
+            }
+        } else if url.path == "/api/device/pc/command", request.httpMethod == "POST", (fields?["action"] as? String) == "set_fan" {
+            if (fields?["fan_id"] as? String) == "amdgpu:1",
+               (fields?["mode"] as? String) == "manual",
+               (fields?["percent"] as? Int) == 60 {
+                status = 200; json = #"{"ok":true,"action":"set_fan"}"#
+            } else {
+                status = 400; json = #"{"error":"invalid_fan_command"}"#
             }
         } else if url.path == "/api/device/online/status" && request.httpMethod == "GET" {
             status = 200
@@ -87,6 +95,7 @@ final class RelayHTTPTests: XCTestCase {
 
     func testCommandAcknowledgementMustMatchAction() async throws {
         try await api.command(.turnMonitorOff, device: device("pc"))
+        try await api.setFan(fanId: "amdgpu:1", mode: "manual", percent: 60, device: device("pc"))
         do { try await api.command(.turnMonitorOff, device: device("bad-ack")); XCTFail("expected invalid response") }
         catch { XCTAssertEqual(error as? RelayError, .invalidResponse) }
     }

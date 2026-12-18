@@ -174,6 +174,25 @@ struct RelayHTTPClient {
         _ = try await perform(req)
     }
 
+    func setFan(fanId: String, mode: String, percent: Int?, device: PairingCredentials) async throws {
+        struct FanRequestPayload: Encodable {
+            let action = "set_fan"
+            let fanId: String
+            let mode: String
+            let percent: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case action, mode, percent
+                case fanId = "fan_id"
+            }
+        }
+        var req = request(for: device, endpoint: "command")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(FanRequestPayload(fanId: fanId, mode: mode, percent: percent))
+        _ = try await perform(req)
+    }
+
     private func request(for device: PairingCredentials, endpoint: String) -> URLRequest {
         let url = device.relay.appending(path: "api/device").appending(component: device.deviceId).appending(component: endpoint)
         var request = URLRequest(url: url)

@@ -2,6 +2,7 @@ mod client;
 mod config;
 mod display;
 mod failsafe;
+mod fan;
 mod mcp;
 mod power;
 mod relay;
@@ -63,6 +64,14 @@ enum Commands {
     History,
     /// Set REMOTE power profile (adaptive, power-saver, balanced, performance, none)
     SetPowerProfile { profile: String },
+    /// Show live PC fan speeds and control capabilities
+    Fans,
+    /// Set PC fan mode/speed (e.g. away-mode set-fan amdgpu:1 manual 50 or auto)
+    SetFan {
+        fan_id: String,
+        mode: String,
+        percent: Option<u8>,
+    },
     /// Generate a 6-digit pairing code and QR for mobile/web pairing
     Pair {
         #[arg(long, help = "Override Cloudflare Relay URL")]
@@ -265,6 +274,16 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&res)?);
             Ok(())
         }
+        Commands::Fans => {
+            let res = build_client(&cli, &cfg).status().await?;
+            println!("{}", serde_json::to_string_pretty(&format_fans_output(&res))?);
+            Ok(())
+        }
+        Commands::SetFan { fan_id, mode, percent } => {
+            let res = build_client(&cli, &cfg).set_fan(fan_id, mode, *percent).await?;
+            println!("{}", serde_json::to_string_pretty(&format_fans_output(&res))?);
+            Ok(())
+        }
         Commands::Pair { relay } => {
             let relay_url = relay
                 .as_deref()
@@ -360,6 +379,25 @@ fn format_history_output(val: &serde_json::Value) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!({}))
 }
 
+fn format_fans_output(val: &serde_json::Value) -> serde_json::Value {
+    let power = val.get("power");
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "fans".into(),
+        power
+            .and_then(|p| p.get("fans"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])),
+    );
+    if let Some(limit) = power.and_then(|p| p.get("fan_failsafe_temp_c")) {
+        out.insert("fan_failsafe_temp_c".into(), limit.clone());
+    }
+    if let Some(trig) = power.and_then(|p| p.get("fan_failsafe_triggered")) {
+        out.insert("fan_failsafe_triggered".into(), trig.clone());
+    }
+    serde_json::Value::Object(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +428,21 @@ mod tests {
         let hist = format_history_output(&raw);
         assert_eq!(hist["today"]["saved_wh"], json!(12.0));
         assert_eq!(hist["week"]["days"][0]["day"], json!("2026-12-02"));
+    }
+
+    #[test]
+    fn fans_output_extracts_fans_and_failsafe() {
+        let raw = json!({
+            "mode": "NORMAL",
+            "power": {
+                "fans": [{"id": "amdgpu:1", "name": "GPU Fan", "rpm": 1200, "percent": 45, "mode": "manual"}],
+                "fan_failsafe_temp_c": 85.0,
+                "fan_failsafe_triggered": true
+            }
+        });
+        let out = format_fans_output(&raw);
+        assert_eq!(out["fans"][0]["id"], json!("amdgpu:1"));
+        assert_eq!(out["fan_failsafe_temp_c"], json!(85.0));
+        assert_eq!(out["fan_failsafe_triggered"], json!(true));
     }
 }

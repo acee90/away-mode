@@ -8,6 +8,7 @@ import {
   hashTokenTag,
   isRateLimited,
   normalizeCode,
+  normalizeFanCommand,
   normalizePairToken,
   normalizePowerProfile,
   parseReleasePath,
@@ -374,7 +375,13 @@ export class DeviceRelayDO extends DurableObject<Env> {
           headers: { "Cache-Control": "no-store" },
         });
       }
-      const body = (await request.json().catch(() => ({}))) as { action?: string; profile?: string };
+      const body = (await request.json().catch(() => ({}))) as {
+        action?: string;
+        profile?: string;
+        fan_id?: unknown;
+        mode?: unknown;
+        percent?: unknown;
+      };
       const action = (body.action || "").toLowerCase();
       if (action === "set_power_profile") {
         const profile = normalizePowerProfile(body.profile);
@@ -382,6 +389,19 @@ export class DeviceRelayDO extends DurableObject<Env> {
         const sent = this.forwardCommandToDevice("set_power_profile", { profile });
         if (!sent) return Response.json({ error: "device_offline" }, { status: 503 });
         return Response.json({ ok: true, action, profile });
+      }
+      if (action === "set_fan") {
+        const cmd = normalizeFanCommand({
+          fan_id: body.fan_id,
+          mode: body.mode,
+          percent: body.percent,
+        });
+        if (!cmd) return Response.json({ error: "invalid_fan_command" }, { status: 400 });
+        const extra: Record<string, unknown> = { fan_id: cmd.fan_id, mode: cmd.mode };
+        if (cmd.percent !== undefined) extra.percent = cmd.percent;
+        const sent = this.forwardCommandToDevice("set_fan", extra);
+        if (!sent) return Response.json({ error: "device_offline" }, { status: 503 });
+        return Response.json({ ok: true, action, ...extra });
       }
       if (!["on", "off", "toggle", "status"].includes(action)) {
         return Response.json({ error: "invalid_action" }, { status: 400 });
@@ -440,6 +460,17 @@ export class DeviceRelayDO extends DurableObject<Env> {
         if (action === "set_power_profile") {
           const profile = normalizePowerProfile(data.profile);
           if (profile) this.forwardCommandToDevice("set_power_profile", { profile });
+        } else if (action === "set_fan") {
+          const cmd = normalizeFanCommand({
+            fan_id: data.fan_id,
+            mode: data.mode,
+            percent: data.percent,
+          });
+          if (cmd) {
+            const extra: Record<string, unknown> = { fan_id: cmd.fan_id, mode: cmd.mode };
+            if (cmd.percent !== undefined) extra.percent = cmd.percent;
+            this.forwardCommandToDevice("set_fan", extra);
+          }
         } else if (["on", "off", "toggle", "status"].includes(action)) {
           this.forwardCommandToDevice(action);
         }

@@ -61,6 +61,34 @@ export function normalizePowerProfile(raw: unknown): string {
   return (VALID_POWER_PROFILES as readonly string[]).includes(val) ? val : "";
 }
 
+export interface NormalizedFanCommand {
+  fan_id: string;
+  mode: "auto" | "manual";
+  percent?: number;
+}
+
+export function normalizeFanCommand(raw: {
+  fan_id?: unknown;
+  mode?: unknown;
+  percent?: unknown;
+}): NormalizedFanCommand | null {
+  if (typeof raw.fan_id !== "string") return null;
+  const fanId = raw.fan_id.trim();
+  if (!/^[a-zA-Z0-9._:-]{1,64}$/.test(fanId)) return null;
+
+  if (typeof raw.mode !== "string") return null;
+  const mode = raw.mode.trim().toLowerCase();
+  if (mode !== "auto" && mode !== "manual") return null;
+
+  if (mode === "auto") {
+    return { fan_id: fanId, mode: "auto" };
+  }
+
+  const pct = typeof raw.percent === "number" ? raw.percent : Number(raw.percent);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+  return { fan_id: fanId, mode: "manual", percent: Math.round(pct) };
+}
+
 export async function hashTokenTag(token: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   const bytes = new Uint8Array(digest).slice(0, 12);

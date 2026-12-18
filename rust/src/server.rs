@@ -35,6 +35,13 @@ const LOCAL_UI_HTML: &str = r##"<!DOCTYPE html>
     .metric { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; text-align: center; }
     .lbl { font-size: 12px; color: var(--muted); }
     .val { font-size: 14px; font-weight: 700; margin-top: 3px; }
+    .fan-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .fan-row { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .fan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .fan-ctrl { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    .fan-slider { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .fan-btn { border: 1px solid var(--border); background: var(--card2); color: var(--text); border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .fan-btn.active { background: var(--accent); color: #0b1120; border-color: transparent; }
   </style>
 </head>
 <body>
@@ -58,8 +65,93 @@ const LOCAL_UI_HTML: &str = r##"<!DOCTYPE html>
       </div>
       <div class="grid" id="metrics"></div>
     </div>
+    <div class="box" id="fanBox" style="display:none;">
+      <div class="row">
+        <span style="font-size:13px;font-weight:700;">PC 팬 속도 &amp; 제어</span>
+        <button id="fanAllAutoBtn" class="fan-btn" style="display:none;">전체 자동</button>
+      </div>
+      <div class="fan-list" id="fanList"></div>
+      <div id="fanNote" class="sub" style="margin:8px 0 0;font-size:12px;display:none;"></div>
+    </div>
   </div>
   <script>
+    let draggingFanId = null;
+    const FAN_MODE_LABELS = { auto: "자동", manual: "수동", full: "최대", readonly: "읽기 전용" };
+
+    async function postFan(fanId, mode, percent) {
+      const body = { fan_id: fanId, mode };
+      if (typeof percent === "number") body.percent = percent;
+      await fetch("/fan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      refresh();
+    }
+
+    function renderFans(p) {
+      const fans = Array.isArray(p.fans) ? p.fans : [];
+      const fanBox = document.getElementById("fanBox");
+      if (fans.length === 0) { fanBox.style.display = "none"; return; }
+      fanBox.style.display = "";
+      const allAutoBtn = document.getElementById("fanAllAutoBtn");
+      const anyManual = fans.some(f => f.writable && f.mode === "manual");
+      allAutoBtn.style.display = anyManual ? "" : "none";
+
+      if (draggingFanId) return;
+      const list = document.getElementById("fanList");
+      list.replaceChildren();
+      let needsPerm = false;
+      for (const f of fans) {
+        if (f.controllable && !f.writable) needsPerm = true;
+        const row = document.createElement("div"); row.className = "fan-row";
+        const head = document.createElement("div"); head.className = "fan-head";
+        const name = document.createElement("span"); name.style.fontWeight = "700"; name.style.fontSize = "13px";
+        name.textContent = f.name || f.id;
+        const stat = document.createElement("span"); stat.className = "sub"; stat.style.margin = "0";
+        const rpmText = typeof f.rpm === "number" ? (f.rpm > 0 ? f.rpm + " RPM" : "정지 (0 RPM)") : "--";
+        const pctText = typeof f.percent === "number" ? (" · " + f.percent + "%") : "";
+        stat.textContent = rpmText + pctText + " · " + (FAN_MODE_LABELS[f.mode] || f.mode);
+        head.append(name, stat);
+        row.appendChild(head);
+
+        if (f.controllable && f.writable) {
+          const ctrl = document.createElement("div"); ctrl.className = "fan-ctrl";
+          const autoBtn = document.createElement("button");
+          autoBtn.className = "fan-btn" + (f.mode === "auto" ? " active" : "");
+          autoBtn.textContent = "자동";
+          autoBtn.addEventListener("click", () => postFan(f.id, "auto"));
+          const slider = document.createElement("input");
+          slider.type = "range"; slider.min = "0"; slider.max = "100"; slider.step = "5";
+          slider.className = "fan-slider";
+          slider.value = String(typeof f.percent === "number" ? f.percent : 0);
+          const pctLbl = document.createElement("span");
+          pctLbl.style.fontSize = "12px"; pctLbl.style.fontWeight = "700"; pctLbl.style.minWidth = "38px"; pctLbl.style.textAlign = "right";
+          pctLbl.textContent = slider.value + "%";
+          slider.addEventListener("pointerdown", () => { draggingFanId = f.id; });
+          slider.addEventListener("touchstart", () => { draggingFanId = f.id; }, { passive: true });
+          slider.addEventListener("input", () => { pctLbl.textContent = slider.value + "%"; });
+          slider.addEventListener("change", () => {
+            draggingFanId = null;
+            postFan(f.id, "manual", Number(slider.value));
+          });
+          slider.addEventListener("pointerup", () => { setTimeout(() => { if (draggingFanId === f.id) draggingFanId = null; }, 200); });
+          ctrl.append(autoBtn, slider, pctLbl);
+          row.appendChild(ctrl);
+        }
+        list.appendChild(row);
+      }
+
+      const note = document.getElementById("fanNote");
+      if (p.fan_failsafe_triggered) {
+        note.style.display = "";
+        note.textContent = "고온 보호(" + (p.fan_failsafe_temp_c || 85) + "°C)로 팬 제어가 자동으로 복원되었습니다.";
+      } else if (needsPerm) {
+        note.style.display = "";
+        note.textContent = "일부 팬은 hwmon 쓰기 권한(99-away-mode-hwmon.rules)이 필요합니다.";
+      } else {
+        note.style.display = "none";
+      }
+    }
+
+    document.getElementById("fanAllAutoBtn").addEventListener("click", () => postFan("all", "auto"));
+
     async function refresh() {
       const res = await fetch("/status");
       const st = await res.json();
@@ -88,6 +180,7 @@ const LOCAL_UI_HTML: &str = r##"<!DOCTYPE html>
       if (today && typeof today.saved_wh === "number") {
         add("오늘 절감", today.saved_wh.toFixed(1) + " Wh (" + Math.round(today.saved_won || 0) + "원)");
       }
+      renderFans(p);
     }
     document.getElementById("toggleBtn").addEventListener("click", async () => {
       await fetch("/state?state=toggle", { method: "POST" });
@@ -133,6 +226,26 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+pub async fn dispatch_request(sm: &Arc<StateManager>, req: &Value, default_reason: &str) -> Value {
+    let action = req.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    let reason = req.get("reason").and_then(|v| v.as_str()).unwrap_or(default_reason);
+    let act = action.trim().to_lowercase();
+    if act == "set_fan" {
+        let fan_id = req.get("fan_id").and_then(|v| v.as_str()).unwrap_or("");
+        let mode = req.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+        let percent = req
+            .get("percent")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u8::try_from(v).ok());
+        return match sm.set_fan(fan_id, mode, percent, reason) {
+            Ok(st) => st,
+            Err(e) => json!({ "error": "fan_control_failed", "message": e.to_string() }),
+        };
+    }
+    let profile = req.get("profile").and_then(|v| v.as_str()).unwrap_or("");
+    dispatch_action(sm, action, reason, profile).await
 }
 
 pub async fn dispatch_action(
@@ -364,6 +477,34 @@ async fn handle_http_conn(
                 Err(e) => write_json(&mut stream, 400, "Bad Request", &json!({ "error": "invalid_profile", "message": e.to_string() })).await,
             }
         }
+        ("POST", "/fan") => {
+            if let Err((code, rsn, val)) = check_token(false) {
+                return write_json(&mut stream, code, rsn, &val).await;
+            }
+            let fan_id = query
+                .get("fan_id")
+                .cloned()
+                .or_else(|| body_json.get("fan_id").and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_default();
+            let mode = query
+                .get("mode")
+                .cloned()
+                .or_else(|| body_json.get("mode").and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_default();
+            let percent = query
+                .get("percent")
+                .and_then(|s| s.parse::<u8>().ok())
+                .or_else(|| {
+                    body_json
+                        .get("percent")
+                        .and_then(|v| v.as_u64())
+                        .and_then(|v| u8::try_from(v).ok())
+                });
+            match sm.set_fan(&fan_id, &mode, percent, "api") {
+                Ok(st) => write_json(&mut stream, 200, "OK", &st).await,
+                Err(e) => write_json(&mut stream, 400, "Bad Request", &json!({ "error": "fan_control_failed", "message": e.to_string() })).await,
+            }
+        }
         _ => write_json(&mut stream, 404, "Not Found", &json!({ "error": "not_found" })).await,
     }
 }
@@ -402,12 +543,7 @@ impl UnixServerHandle {
                                 let mut line = String::new();
                                 if reader.read_line(&mut line).await.unwrap_or(0) > 0 {
                                     let resp = match serde_json::from_str::<Value>(line.trim()) {
-                                        Ok(req) => {
-                                            let action = req.get("action").and_then(|v| v.as_str()).unwrap_or("");
-                                            let reason = req.get("reason").and_then(|v| v.as_str()).unwrap_or("cli_ssh");
-                                            let profile = req.get("profile").and_then(|v| v.as_str()).unwrap_or("");
-                                            dispatch_action(&sm_c, action, reason, profile).await
-                                        }
+                                        Ok(req) => dispatch_request(&sm_c, &req, "cli_ssh").await,
                                         Err(e) => json!({ "error": "bad_request", "message": e.to_string() }),
                                     };
                                     drop(reader);
@@ -438,20 +574,26 @@ impl UnixServerHandle {
 }
 
 #[cfg(unix)]
-pub async fn send_unix_command(socket_path: &Path, action: &str, reason: &str, profile: &str) -> Result<Value> {
+pub async fn send_unix_payload(socket_path: &Path, payload: &Value) -> Result<Value> {
     use tokio::net::UnixStream;
     let mut stream = UnixStream::connect(socket_path).await?;
-    let mut payload = json!({ "action": action, "reason": reason });
-    if !profile.is_empty() {
-        payload["profile"] = json!(profile);
-    }
-    let mut bytes = serde_json::to_vec(&payload)?;
+    let mut bytes = serde_json::to_vec(payload)?;
     bytes.push(b'\n');
     stream.write_all(&bytes).await?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).await?;
     Ok(serde_json::from_str(line.trim())?)
+}
+
+#[cfg(unix)]
+#[allow(dead_code)]
+pub async fn send_unix_command(socket_path: &Path, action: &str, reason: &str, profile: &str) -> Result<Value> {
+    let mut payload = json!({ "action": action, "reason": reason });
+    if !profile.is_empty() {
+        payload["profile"] = json!(profile);
+    }
+    send_unix_payload(socket_path, &payload).await
 }
 
 #[cfg(test)]
@@ -502,6 +644,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(st2["power"]["profile_mode"], "power-saver");
+
+        let st3: Value = client
+            .post(format!("http://127.0.0.1:{}/fan", srv.port))
+            .json(&json!({"fan_id": "amdgpu:1", "mode": "manual", "percent": 65}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st3["power"]["fans"][0]["mode"], "manual");
+        assert_eq!(st3["power"]["fans"][0]["percent"], 65);
+
+        let st4: Value = client
+            .post(format!("http://127.0.0.1:{}/fan", srv.port))
+            .json(&json!({"fan_id": "amdgpu:1", "mode": "auto"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st4["power"]["fans"][0]["mode"], "auto");
         srv.stop();
     }
 }

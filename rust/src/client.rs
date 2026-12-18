@@ -1,6 +1,6 @@
 use crate::config::{default_socket_path, Config};
 #[cfg(unix)]
-use crate::server::send_unix_command;
+use crate::server::send_unix_payload;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::env;
@@ -65,35 +65,58 @@ impl AwayModeClient {
     }
 
     pub async fn status(&self) -> Result<Value> {
-        self.execute("status", "").await
+        self.execute_simple("status").await
     }
 
     pub async fn on(&self) -> Result<Value> {
-        self.execute("on", "").await
+        self.execute_simple("on").await
     }
 
     pub async fn off(&self) -> Result<Value> {
-        self.execute("off", "").await
+        self.execute_simple("off").await
     }
 
     pub async fn toggle(&self) -> Result<Value> {
-        self.execute("toggle", "").await
+        self.execute_simple("toggle").await
     }
 
     pub async fn set_power_profile(&self, profile: &str) -> Result<Value> {
-        self.execute("set_power_profile", &profile.trim().to_lowercase()).await
+        self.execute(json!({
+            "action": "set_power_profile",
+            "profile": profile.trim().to_lowercase(),
+        }))
+        .await
     }
 
-    async fn execute(&self, action: &str, profile: &str) -> Result<Value> {
+    pub async fn set_fan(&self, fan_id: &str, mode: &str, percent: Option<u8>) -> Result<Value> {
+        let mut payload = json!({
+            "action": "set_fan",
+            "fan_id": fan_id.trim(),
+            "mode": mode.trim().to_lowercase(),
+        });
+        if let Some(p) = percent {
+            payload["percent"] = json!(p);
+        }
+        self.execute(payload).await
+    }
+
+    async fn execute_simple(&self, action: &str) -> Result<Value> {
+        self.execute(json!({ "action": action })).await
+    }
+
+    async fn execute(&self, mut payload: Value) -> Result<Value> {
         if !self.cfg.ssh_target.is_empty() {
-            return self.via_ssh(action, profile);
+            return self.via_ssh(&payload);
         }
         if !self.cfg.url.is_empty() {
-            return self.via_http(action, profile).await;
+            return self.via_http(&payload).await;
         }
         #[cfg(unix)]
         if self.cfg.socket_path.exists() {
-            let res = send_unix_command(&self.cfg.socket_path, action, "client", profile).await?;
+            if let Some(obj) = payload.as_object_mut() {
+                obj.entry("reason").or_insert_with(|| json!("client"));
+            }
+            let res = send_unix_payload(&self.cfg.socket_path, &payload).await?;
             if res.get("error").is_some() {
                 return Err(anyhow!("Server error: {}", res));
             }
@@ -105,16 +128,20 @@ impl AwayModeClient {
         ))
     }
 
-    async fn via_http(&self, action: &str, profile: &str) -> Result<Value> {
+    async fn via_http(&self, payload: &Value) -> Result<Value> {
+        let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
         let base = self.cfg.url.trim_end_matches('/');
         let client = reqwest::Client::builder().timeout(self.cfg.timeout).build()?;
 
         let mut req = if action == "status" {
             client.get(format!("{base}/status"))
         } else if action == "set_power_profile" {
+            let profile = payload.get("profile").and_then(|v| v.as_str()).unwrap_or("");
             client
                 .post(format!("{base}/power_profile"))
                 .json(&json!({ "profile": profile }))
+        } else if action == "set_fan" {
+            client.post(format!("{base}/fan")).json(payload)
         } else if !self.cfg.token.is_empty() && action != "toggle" {
             client.post(format!("{base}/webhook?state={action}"))
         } else {
@@ -135,11 +162,20 @@ impl AwayModeClient {
         Ok(serde_json::from_str(&text)?)
     }
 
-    fn via_ssh(&self, action: &str, profile: &str) -> Result<Value> {
+    fn via_ssh(&self, payload: &Value) -> Result<Value> {
+        let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("");
         let mut cmd = Command::new("ssh");
         cmd.arg(&self.cfg.ssh_target).arg("away-mode");
         if action == "set_power_profile" {
+            let profile = payload.get("profile").and_then(|v| v.as_str()).unwrap_or("");
             cmd.arg("set-power-profile").arg(profile);
+        } else if action == "set_fan" {
+            let fan_id = payload.get("fan_id").and_then(|v| v.as_str()).unwrap_or("");
+            let mode = payload.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+            cmd.arg("set-fan").arg(fan_id).arg(mode);
+            if let Some(p) = payload.get("percent").and_then(|v| v.as_u64()) {
+                cmd.arg(p.to_string());
+            }
         } else {
             cmd.arg(action);
         }

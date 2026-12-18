@@ -49,6 +49,8 @@ pub struct PowerConfig {
     pub adaptive_boost_hold_sec: f64,
     pub adaptive_cooldown_sec: f64,
     pub adaptive_poll_sec: f64,
+    pub fan_failsafe_temp_c: f64,
+    pub fan_restore_auto_on_exit: bool,
 }
 
 impl Default for PowerConfig {
@@ -63,6 +65,8 @@ impl Default for PowerConfig {
             adaptive_boost_hold_sec: 10.0,
             adaptive_cooldown_sec: 60.0,
             adaptive_poll_sec: 5.0,
+            fan_failsafe_temp_c: 85.0,
+            fan_restore_auto_on_exit: true,
         }
     }
 }

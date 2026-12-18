@@ -123,6 +123,30 @@ struct SettingsView: View {
                         .padding(.vertical, 2)
                     }
                 }
+
+                if let fans = power.fans, !fans.isEmpty {
+                    let online = store.connection == .connected && store.state?.deviceOnline == true
+                    Section("PC 팬 속도 & 제어") {
+                        if power.fanFailsafeTriggered == true {
+                            Label(
+                                String(format: "고온 보호(%.0f°C)로 수동 팬 제어가 자동 모드로 복원되었습니다.", power.fanFailsafeTempC ?? 85),
+                                systemImage: "thermometer.high"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        }
+                        ForEach(fans) { fan in
+                            FanControlRow(fan: fan, online: online) { mode, percent in
+                                store.setFan(fanId: fan.id, mode: mode, percent: percent)
+                            }
+                        }
+                        if fans.contains(where: { $0.controllable && !$0.writable }) {
+                            Text("일부 팬은 Linux hwmon 쓰기 권한(99-away-mode-hwmon.rules)이 필요합니다.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
 
             Section("자동화 (iOS 전용)") {
@@ -258,6 +282,90 @@ struct SettingsView: View {
     private func activityDate(_ entry: ActivityRecord) -> some View {
         Text(entry.date.formatted(.dateTime.month().day().hour().minute()))
             .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+private struct FanControlRow: View {
+    let fan: FanTelemetry
+    let online: Bool
+    let onSet: (String, Int?) -> Void
+
+    @State private var sliderValue: Double = 0
+    @State private var isEditing = false
+
+    private var rpmText: String {
+        if let rpm = fan.rpm {
+            return rpm > 0 ? "\(rpm) RPM" : "정지 (0 RPM)"
+        }
+        return "--"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(fan.name).font(.subheadline.weight(.semibold))
+                    HStack(spacing: 4) {
+                        Text(rpmText)
+                        if let pct = fan.percent {
+                            Text("· \(pct)%")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                }
+                Spacer()
+                Text(fan.modeLabel)
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (fan.mode == "manual" ? Color.accentColor : Color.secondary).opacity(0.16),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(fan.mode == "manual" ? Color.accentColor : .secondary)
+            }
+
+            if fan.controllable && fan.writable {
+                HStack(spacing: 10) {
+                    Button("자동") {
+                        onSet("auto", nil)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(fan.mode == "auto" ? .accentColor : .secondary)
+                    .disabled(!online)
+
+                    Slider(
+                        value: $sliderValue,
+                        in: 0...100,
+                        step: 5,
+                        onEditingChanged: { editing in
+                            isEditing = editing
+                            if !editing {
+                                onSet("manual", Int(sliderValue.rounded()))
+                            }
+                        }
+                    )
+                    .disabled(!online)
+
+                    Text("\(Int(sliderValue.rounded()))%")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .frame(width: 38, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .onAppear {
+            sliderValue = Double(fan.percent ?? 0)
+        }
+        .onChange(of: fan.percent) { _, next in
+            if !isEditing, let next {
+                sliderValue = Double(next)
+            }
+        }
     }
 }
 
